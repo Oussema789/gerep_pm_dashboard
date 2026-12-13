@@ -3,13 +3,19 @@ import path from 'node:path';
 import AdmZip from 'adm-zip';
 import type { PbixPageMeta, PowerBiConfigStatus } from '../types/project.ts';
 
-export const PBIX_UPLOAD_DIR = path.resolve(process.cwd(), 'uploads', 'pbix');
+const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+export const PBIX_UPLOAD_DIR = IS_VERCEL
+  ? path.join('/tmp', 'gerep-uploads', 'pbix')
+  : path.resolve(process.cwd(), 'uploads', 'pbix');
 
-if (!fs.existsSync(PBIX_UPLOAD_DIR)) {
-  fs.mkdirSync(PBIX_UPLOAD_DIR, { recursive: true });
+export function ensurePbixUploadDir(): void {
+  if (!fs.existsSync(PBIX_UPLOAD_DIR)) {
+    fs.mkdirSync(PBIX_UPLOAD_DIR, { recursive: true });
+  }
 }
 
 export function resolveSafePbixPath(filename: string): string {
+  ensurePbixUploadDir();
   const sanitized = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, '_');
   const resolved = path.resolve(PBIX_UPLOAD_DIR, sanitized);
   if (!resolved.startsWith(PBIX_UPLOAD_DIR + path.sep)) {

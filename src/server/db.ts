@@ -21,7 +21,12 @@ import type {
   TaskStatus,
 } from '../types/project.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+const DATA_DIR = process.env.GEREP_DATA_DIR
+  ? path.resolve(process.env.GEREP_DATA_DIR)
+  : IS_VERCEL
+    ? path.join('/tmp', 'gerep-data')
+    : path.resolve(process.cwd(), 'data');
 const DB_PATH = path.join(DATA_DIR, 'gerep.db');
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -30,7 +35,13 @@ if (!fs.existsSync(DATA_DIR)) {
 
 export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA foreign_keys = ON;');
-db.exec('PRAGMA journal_mode = WAL;');
+try {
+  db.exec('PRAGMA journal_mode = WAL;');
+} catch {
+  // Fallback to default journal mode if WAL is unsupported in ephemeral /tmp
+}
+
+let dbInitialized = false;
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -56,6 +67,8 @@ function ensureColumn(table: string, column: string, definition: string): void {
 }
 
 export function initDatabase(): void {
+  if (dbInitialized) return;
+  dbInitialized = true;
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -6,7 +6,18 @@ import type { AuthUser } from '../types/project.ts';
 const IN_MEMORY_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getSessionSecret(): string {
-  return process.env.SESSION_SECRET?.trim() || IN_MEMORY_SESSION_SECRET;
+  if (process.env.SESSION_SECRET?.trim()) {
+    return process.env.SESSION_SECRET.trim();
+  }
+  if (process.env.VERCEL || process.env.VERCEL_ENV) {
+    const seed =
+      process.env.VERCEL_DEPLOYMENT_ID ||
+      process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+      process.env.VERCEL_URL ||
+      'gerep-vercel-deployment';
+    return crypto.createHmac('sha256', 'gerep-session-key-v1').update(seed).digest('hex');
+  }
+  return IN_MEMORY_SESSION_SECRET;
 }
 
 interface TokenPayload {
