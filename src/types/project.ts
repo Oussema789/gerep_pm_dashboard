@@ -1,0 +1,240 @@
+export type ProjectStatus = 'En cours' | 'Non démarré' | 'Achevé' | 'En retard';
+
+export type TaskStatus = 'À faire' | 'Non démarré' | 'En cours' | 'Terminé' | 'En retard' | 'Bloqué';
+
+export type ActivityType = 'Phase' | 'Tâche' | 'Jalon' | 'Validation' | 'Livrable';
+
+export interface Project {
+  id: number;
+  projectCode: string;
+  title: string;
+  client: string;
+  projectManager: string;
+  year: number;
+  signatureDate: string;
+  startDate: string;
+  endDate: string;
+  contractDurationDays: number;
+  durationMonths: number;
+  contractAmount: number;
+  billedAmount: number;
+  progress: number;
+  status: ProjectStatus;
+  sector: string;
+  currency: string;
+  currentPhaseNumber: number;
+  currentPhaseStatus: string;
+  sourceType: 'seed' | 'excel' | 'manual';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Phase {
+  id?: number;
+  projectId?: number;
+  code: string;
+  title: string;
+  startDate: string;
+  endDate: string;
+  durationDays: number;
+  progress: number;
+  delayDays: number;
+  status: TaskStatus;
+}
+
+export interface Task {
+  id?: number;
+  projectId?: number;
+  phaseCode: string;
+  code: string;
+  description: string;
+  activityType: ActivityType;
+  owner: string;
+  startDate: string;
+  endDate: string;
+  durationDays: number;
+  dependencies: string;
+  deliverables: string;
+  status: TaskStatus;
+  progress: number;
+}
+
+export interface Expert {
+  id?: number;
+  projectId?: number;
+  name: string;
+  role: string;
+  positionCode: string;
+  dailyRate: number;
+  monthlyRate: number;
+  plannedDays: number;
+  actualDays: number;
+  expertMonths: number;
+}
+
+export interface Assignment {
+  id?: number;
+  projectId?: number;
+  expertName: string;
+  positionCode: string;
+  phaseCode: string;
+  taskCode: string;
+  taskLabel: string;
+  activityType: ActivityType;
+  status: TaskStatus;
+  interventionDays: number;
+  workloadPct: number;
+}
+
+export interface HrEntry {
+  id?: number;
+  projectId?: number;
+  expertName: string;
+  role: string;
+  month: string;
+  taskCode: string;
+  taskTitle: string;
+  expertMonths: number;
+  monthlyRate: number;
+  remunerationHt: number;
+  budgetHt: number;
+  plannedHours: number;
+  actualHours: number;
+  cost: number;
+}
+
+export interface HrControl {
+  id?: number;
+  projectId?: number;
+  period: string;
+  expertName: string;
+  role: string;
+  budgetedDays: number;
+  consumedDays: number;
+  remainingDays: number;
+  variancePct: number;
+  alertLevel: 'Normal' | 'Vigilance' | 'Dépassement';
+}
+
+export interface PbixVisualMeta {
+  title: string;
+  visualType: string;
+}
+
+export interface PbixPageMeta {
+  name: string;
+  displayName: string;
+  ordinal: number;
+  visualCount: number;
+  visuals: PbixVisualMeta[];
+}
+
+export interface PbixReport {
+  id: number;
+  projectId: number;
+  projectCode?: string;
+  projectTitle?: string;
+  fileName: string;
+  fileSizeBytes: number;
+  uploadedAt: string;
+  embedMode: 'native_bi' | 'powerbi_service';
+  workspaceId: string;
+  reportId: string;
+  datasetId: string;
+  embedUrl: string;
+  pages: PbixPageMeta[];
+  tables: string[];
+  notes: string;
+}
+
+export interface ProjectBundle {
+  project: Project;
+  phases: Phase[];
+  tasks: Task[];
+  experts: Expert[];
+  assignments: Assignment[];
+  hrEntries: HrEntry[];
+  hrControls: HrControl[];
+  pbixReport: PbixReport | null;
+}
+
+export interface ProjectInputPayload {
+  project: Omit<Project, 'id' | 'createdAt' | 'updatedAt'>;
+  phases: Phase[];
+  tasks: Task[];
+  experts: Expert[];
+  assignments: Assignment[];
+  hrEntries: HrEntry[];
+  hrControls: HrControl[];
+}
+
+export interface PortfolioSummary {
+  totalProjects: number;
+  totalClients: number;
+  inProgressCount: number;
+  notStartedCount: number;
+  completedCount: number;
+  delayedCount: number;
+  totalContractAmount: number;
+  totalBilledAmount: number;
+  totalRemainingAmount: number;
+  remainingRatePct: number;
+  billingRatePct: number;
+  averageProgress: number;
+  byClient: Array<{
+    client: string;
+    count: number;
+    contractAmount: number;
+    billedAmount: number;
+    avgProgress: number;
+  }>;
+  byStatus: Array<{
+    status: ProjectStatus;
+    count: number;
+    percentage: number;
+  }>;
+  scheduleHealth: Array<{
+    projectCode: string;
+    title: string;
+    client: string;
+    startDate: string;
+    endDate: string;
+    progress: number;
+    timeElapsedPct: number;
+    status: ProjectStatus;
+    variancePct: number;
+  }>;
+  financialSummary: Array<{
+    projectCode: string;
+    title: string;
+    client: string;
+    contractAmount: number;
+    billedAmount: number;
+    remainingAmount: number;
+    billingPct: number;
+  }>;
+}
+
+export interface ProjectOverviewMeta {
+  projectId: number;
+  projectCode: string;
+  phasesCount: number;
+  experts: string[];
+}
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  fullName: string;
+  role: string;
+  email: string;
+}
+
+export interface PowerBiConfigStatus {
+  azureConfigured: boolean;
+  tenantIdSet: boolean;
+  clientIdSet: boolean;
+  clientSecretSet: boolean;
+  defaultWorkspaceId: string;
+  supportedModes: string[];
+}
