@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, Lock, ShieldCheck, User } from 'lucide-react';
-import { login } from '../services/api.ts';
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  updateProfile,
+} from 'firebase/auth';
+import { Eye, EyeOff, Lock, Mail, ShieldCheck } from 'lucide-react';
+import { auth } from '../firebase.ts';
+import { ensureUserProfile } from '../services/firestoreProjects.ts';
+import { formatUiError } from '../services/firestoreErrors.ts';
 import type { AuthUser } from '../types/project.ts';
 import { GerepLogo } from './GerepLogo.tsx';
 
@@ -8,8 +15,10 @@ interface LoginViewProps {
   onLoginSuccess: (user: AuthUser) => void;
 }
 
+const DEFAULT_EMAIL = 'direction@gerep-environnement.com';
+
 export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState(DEFAULT_EMAIL);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -19,18 +28,72 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
+
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !password) {
+      setError('Veuillez saisir votre email et votre mot de passe.');
+      setLoading(false);
+      return;
+    }
+
     try {
-      const res = await login(username, password);
-      onLoginSuccess(res.user);
+      let cred;
+      try {
+        cred = await signInWithEmailAndPassword(auth, normalizedEmail, password);
+      } catch (signInErr) {
+        const code =
+          typeof signInErr === 'object' && signInErr !== null && 'code' in signInErr
+            ? String((signInErr as { code: unknown }).code)
+            : '';
+
+        // First-time bootstrap if the default account hasn't been created in Firebase Auth yet
+        if (
+          (code === 'auth/invalid-credential' || code === 'auth/user-not-found') &&
+          normalizedEmail === DEFAULT_EMAIL &&
+          password === '123456'
+        ) {
+          try {
+            cred = await createUserWithEmailAndPassword(auth, normalizedEmail, password);
+            await updateProfile(cred.user, { displayName: 'Admin' }).catch(() => {});
+          } catch (createErr) {
+            const createCode =
+              typeof createErr === 'object' && createErr !== null && 'code' in createErr
+                ? String((createErr as { code: unknown }).code)
+                : '';
+            if (createCode === 'auth/email-already-in-use') {
+              throw new Error('Email ou mot de passe incorrect.');
+            }
+            throw createErr;
+          }
+        } else {
+          throw signInErr;
+        }
+      }
+
+      const profile = await ensureUserProfile(cred.user);
+      onLoginSuccess(profile);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Échec de la connexion.');
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : '';
+      if (code === 'auth/operation-not-allowed') {
+        setError(
+          'Activez le fournisseur « Email/Mot de passe » dans Firebase Console → Authentication → Sign-in method → Email/Password.'
+        );
+      } else if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+        setError('Email ou mot de passe incorrect.');
+      } else if (code === 'auth/invalid-email') {
+        setError('Adresse email invalide.');
+      } else if (code === 'auth/too-many-requests') {
+        setError('Trop de tentatives. Veuillez réessayer dans quelques instants.');
+      } else {
+        setError(formatUiError(err, 'Échec de la connexion.'));
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  const handleFillDemo = () => {
-    setUsername('admin');
+  const handleFillCredentials = () => {
+    setEmail(DEFAULT_EMAIL);
     setPassword('123456');
     setError(null);
   };
@@ -72,18 +135,18 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
             </div>
           </div>
           <p className="text-xs text-blue-200/75">
-            Architecture modulaire prête pour l’authentification d’entreprise (OIDC / Azure Entra ID) et Power BI Embedded.
+            Authentification persistante par email et stockage Cloud Firestore partagé pour accéder aux mêmes projets depuis n’importe quel lien.
           </p>
         </div>
       </div>
 
-      {/* Right Login Form Panel */}
+      {/* Right Login Card */}
       <div className="flex-1 flex items-center justify-center p-6 sm:p-12">
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-8">
           <div className="mb-8">
             <h2 className="font-display text-2xl font-bold text-[#00346A]">Connexion à l’espace projet</h2>
             <p className="text-sm text-slate-500 mt-1.5">
-              Veuillez saisir vos identifiants GEREP Environnement pour accéder au portefeuille.
+              Connectez-vous avec votre email professionnel GEREP Environnement pour accéder au portefeuille.
             </p>
           </div>
 
@@ -98,19 +161,19 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
-              <label htmlFor="username" className="block text-sm font-medium text-slate-700 mb-1.5">
-                Username
+              <label htmlFor="email" className="block text-sm font-medium text-slate-700 mb-1.5">
+                Email
               </label>
               <div className="relative">
-                <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
-                  id="username"
-                  type="text"
-                  autoComplete="username"
+                  id="email"
+                  type="email"
+                  autoComplete="email"
                   required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="admin"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="direction@gerep-environnement.com"
                   className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#004890] focus:border-[#004890]"
                 />
               </div>
@@ -118,7 +181,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
 
             <div>
               <label htmlFor="password" className="block text-sm font-medium text-slate-700 mb-1.5">
-                Password
+                Mot de passe
               </label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -136,7 +199,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -148,21 +211,21 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
               disabled={loading}
               className="w-full py-2.5 px-4 bg-[#004890] hover:bg-[#00346A] disabled:bg-slate-400 text-white text-sm font-semibold rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#004890] focus-visible:ring-offset-2 cursor-pointer"
             >
-              {loading ? 'Vérification en cours...' : 'Login'}
+              {loading ? 'Connexion en cours...' : 'Login'}
             </button>
           </form>
 
           <div className="mt-6 pt-6 border-t border-slate-200 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-2 text-xs text-slate-500">
+            <div className="flex items-center gap-2 text-xs text-slate-500 min-w-0">
               <ShieldCheck className="w-4 h-4 text-[#0A5C2B] shrink-0" />
-              <span>
-                Démo v1 : <span className="font-mono text-slate-700">admin</span> /{' '}
+              <span className="truncate">
+                <span className="font-mono text-slate-700">direction@gerep-environnement.com</span> /{' '}
                 <span className="font-mono text-slate-700">123456</span>
               </span>
             </div>
             <button
               type="button"
-              onClick={handleFillDemo}
+              onClick={handleFillCredentials}
               className="text-xs font-semibold text-[#004890] hover:text-[#00346A] whitespace-nowrap shrink-0 cursor-pointer"
             >
               Pré-remplir

@@ -5,7 +5,7 @@ export type TaskStatus = 'À faire' | 'Non démarré' | 'En cours' | 'Terminé' 
 export type ActivityType = 'Phase' | 'Tâche' | 'Jalon' | 'Validation' | 'Livrable';
 
 export interface Project {
-  id: number;
+  id: string;
   projectCode: string;
   title: string;
   client: string;
@@ -25,13 +25,16 @@ export interface Project {
   currentPhaseNumber: number;
   currentPhaseStatus: string;
   sourceType: 'seed' | 'excel' | 'manual';
+  phasesCount?: number;
+  expertNames?: string[];
+  ownerId?: string;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface Phase {
-  id?: number;
-  projectId?: number;
+  id?: string;
+  projectId?: string;
   code: string;
   title: string;
   startDate: string;
@@ -43,8 +46,8 @@ export interface Phase {
 }
 
 export interface Task {
-  id?: number;
-  projectId?: number;
+  id?: string;
+  projectId?: string;
   phaseCode: string;
   code: string;
   description: string;
@@ -60,8 +63,8 @@ export interface Task {
 }
 
 export interface Expert {
-  id?: number;
-  projectId?: number;
+  id?: string;
+  projectId?: string;
   name: string;
   role: string;
   positionCode: string;
@@ -73,8 +76,8 @@ export interface Expert {
 }
 
 export interface Assignment {
-  id?: number;
-  projectId?: number;
+  id?: string;
+  projectId?: string;
   expertName: string;
   positionCode: string;
   phaseCode: string;
@@ -87,8 +90,8 @@ export interface Assignment {
 }
 
 export interface HrEntry {
-  id?: number;
-  projectId?: number;
+  id?: string;
+  projectId?: string;
   expertName: string;
   role: string;
   month: string;
@@ -104,8 +107,8 @@ export interface HrEntry {
 }
 
 export interface HrControl {
-  id?: number;
-  projectId?: number;
+  id?: string;
+  projectId?: string;
   period: string;
   expertName: string;
   role: string;
@@ -130,8 +133,8 @@ export interface PbixPageMeta {
 }
 
 export interface PbixReport {
-  id: number;
-  projectId: number;
+  id: string;
+  projectId: string;
   projectCode?: string;
   projectTitle?: string;
   fileName: string;
@@ -216,14 +219,15 @@ export interface PortfolioSummary {
 }
 
 export interface ProjectOverviewMeta {
-  projectId: number;
+  projectId: string;
   projectCode: string;
   phasesCount: number;
   experts: string[];
 }
 
 export interface AuthUser {
-  id: number;
+  id: string;
+  uid: string;
   username: string;
   fullName: string;
   role: string;

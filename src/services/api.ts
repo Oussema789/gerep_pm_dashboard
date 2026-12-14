@@ -1,5 +1,18 @@
+import { auth } from '../firebase.ts';
+import {
+  buildPortfolioMetaFromProjects,
+  computePortfolioSummary,
+  deleteProjectFirestore,
+  getPowerBiSettingsFirestore,
+  getProjectBundleFirestore,
+  listAllPbixReportsFirestore,
+  listWorkspaceProjects,
+  savePowerBiSettingsFirestore,
+  saveProjectBundleFirestore,
+  upsertPbixReportFirestore,
+} from './firestoreProjects.ts';
 import type {
-  AuthUser,
+  PbixPageMeta,
   PbixReport,
   PortfolioSummary,
   PowerBiConfigStatus,
@@ -9,20 +22,16 @@ import type {
   ProjectOverviewMeta,
 } from '../types/project.ts';
 
-let authToken: string | null = null;
-
-export function setAuthToken(token: string | null): void {
-  authToken = token;
-}
-
-export function getAuthToken(): string | null {
-  return authToken;
-}
-
 async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
-  if (authToken) {
-    headers.set('Authorization', `Bearer ${authToken}`);
+  const currentUser = auth.currentUser;
+  if (currentUser) {
+    try {
+      const token = await currentUser.getIdToken();
+      headers.set('Authorization', `Bearer ${token}`);
+    } catch {
+      // Proceed without token on stateless transform endpoints
+    }
   }
   if (!(options.body instanceof FormData) && options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -42,56 +51,47 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
-export async function login(username: string, password: string): Promise<{ token: string; user: AuthUser }> {
-  const result = await apiFetch<{ token: string; user: AuthUser }>('/api/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ username, password }),
-  });
-  setAuthToken(result.token);
-  return result;
-}
-
-export async function changePassword(currentPassword: string, newPassword: string): Promise<{ ok: boolean }> {
-  return apiFetch('/api/auth/change-password', {
-    method: 'POST',
-    body: JSON.stringify({ currentPassword, newPassword }),
-  });
+export async function fetchPortfolioSnapshot(): Promise<{
+  projects: Project[];
+  meta: ProjectOverviewMeta[];
+  summary: PortfolioSummary;
+}> {
+  const projects = await listWorkspaceProjects();
+  return {
+    projects,
+    meta: buildPortfolioMetaFromProjects(projects),
+    summary: computePortfolioSummary(projects),
+  };
 }
 
 export async function fetchPortfolioSummary(): Promise<PortfolioSummary> {
-  return apiFetch<PortfolioSummary>('/api/portfolio/summary');
+  const projects = await listWorkspaceProjects();
+  return computePortfolioSummary(projects);
 }
 
 export async function fetchPortfolioMeta(): Promise<ProjectOverviewMeta[]> {
-  const data = await apiFetch<{ meta: ProjectOverviewMeta[] }>('/api/portfolio/meta');
-  return data.meta;
+  const projects = await listWorkspaceProjects();
+  return buildPortfolioMetaFromProjects(projects);
 }
 
 export async function fetchProjects(): Promise<Project[]> {
-  const data = await apiFetch<{ projects: Project[] }>('/api/projects');
-  return data.projects;
+  return listWorkspaceProjects();
 }
 
-export async function fetchProjectBundle(id: number): Promise<ProjectBundle> {
-  return apiFetch<ProjectBundle>(`/api/projects/${id}`);
+export async function fetchProjectBundle(id: string): Promise<ProjectBundle> {
+  return getProjectBundleFirestore(id);
 }
 
 export async function createProject(payload: ProjectInputPayload): Promise<ProjectBundle> {
-  return apiFetch<ProjectBundle>('/api/projects', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  return saveProjectBundleFirestore(payload);
 }
 
-export async function updateProject(id: number, payload: ProjectInputPayload): Promise<ProjectBundle> {
-  return apiFetch<ProjectBundle>(`/api/projects/${id}`, {
-    method: 'PUT',
-    body: JSON.stringify(payload),
-  });
+export async function updateProject(id: string, payload: ProjectInputPayload): Promise<ProjectBundle> {
+  return saveProjectBundleFirestore(payload, { existingProjectId: id, overwrite: true });
 }
 
-export async function deleteProject(id: number): Promise<void> {
-  await apiFetch(`/api/projects/${id}`, { method: 'DELETE' });
+export async function deleteProject(id: string): Promise<void> {
+  await deleteProjectFirestore(id);
 }
 
 export interface ExcelParseResponse {
@@ -115,27 +115,24 @@ export async function importExcelFile(
   file: File,
   overwrite: boolean
 ): Promise<{ bundle: ProjectBundle; warnings: string[]; detectedSheets: string[] }> {
-  const form = new FormData();
-  form.append('file', file);
-  form.append('overwrite', overwrite ? 'true' : 'false');
-  return apiFetch('/api/excel/import', {
-    method: 'POST',
-    body: form,
-  });
+  const parsed = await parseExcelFile(file);
+  if (!parsed.valid || !parsed.payload) {
+    throw new Error(parsed.errors.join(' ') || 'Le fichier Excel contient des erreurs.');
+  }
+
+  const bundle = await saveProjectBundleFirestore(parsed.payload, { overwrite });
+  return {
+    bundle,
+    warnings: parsed.warnings,
+    detectedSheets: parsed.detectedSheets,
+  };
 }
 
-async function downloadWithAuth(url: string, fallbackName: string): Promise<void> {
-  const headers = new Headers();
-  if (authToken) headers.set('Authorization', `Bearer ${authToken}`);
-  const res = await fetch(url, { headers });
-  if (!res.ok) {
-    throw new Error('Échec du téléchargement du fichier.');
-  }
-  const blob = await res.blob();
+function triggerBlobDownload(blob: Blob, filename: string): void {
   const objUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = objUrl;
-  a.download = fallbackName;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -143,38 +140,73 @@ async function downloadWithAuth(url: string, fallbackName: string): Promise<void
 }
 
 export async function downloadExcelTemplate(): Promise<void> {
-  await downloadWithAuth('/api/excel/template', 'Modele_GEREP_7_Feuilles.xlsx');
+  const res = await fetch('/api/excel/template');
+  if (!res.ok) {
+    throw new Error('Échec du téléchargement du modèle Excel.');
+  }
+  const blob = await res.blob();
+  triggerBlobDownload(blob, 'Modele_GEREP_7_Feuilles.xlsx');
 }
 
-export async function exportProjectExcel(projectId: number, projectCode: string): Promise<void> {
-  await downloadWithAuth(`/api/excel/export/${projectId}`, `${projectCode}_GEREP.xlsx`);
+export async function exportProjectExcel(projectId: string, projectCode: string): Promise<void> {
+  const bundle = await getProjectBundleFirestore(projectId);
+  const res = await fetch('/api/excel/export-bundle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ bundle }),
+  });
+  if (!res.ok) {
+    throw new Error("Échec de l'export Excel du projet.");
+  }
+  const blob = await res.blob();
+  triggerBlobDownload(blob, `${projectCode}_GEREP.xlsx`);
 }
 
 export async function fetchAllPbixReports(): Promise<PbixReport[]> {
-  const data = await apiFetch<{ reports: PbixReport[] }>('/api/pbix');
-  return data.reports;
+  return listAllPbixReportsFirestore();
 }
 
 export async function uploadPbixFile(
-  projectId: number,
+  projectId: string,
   file: File,
   meta?: { workspaceId?: string; reportId?: string; datasetId?: string; embedUrl?: string }
 ): Promise<PbixReport> {
+  const bundle = await getProjectBundleFirestore(projectId);
   const form = new FormData();
   form.append('file', file);
-  if (meta?.workspaceId) form.append('workspaceId', meta.workspaceId);
-  if (meta?.reportId) form.append('reportId', meta.reportId);
-  if (meta?.datasetId) form.append('datasetId', meta.datasetId);
-  if (meta?.embedUrl) form.append('embedUrl', meta.embedUrl);
-  const res = await apiFetch<{ report: PbixReport }>(`/api/pbix/upload/${projectId}`, {
+  form.append('projectCode', bundle.project.projectCode);
+
+  const inspected = await apiFetch<{
+    fileName: string;
+    fileSizeBytes: number;
+    pages: PbixPageMeta[];
+    tables: string[];
+    notes: string;
+  }>('/api/pbix/inspect', {
     method: 'POST',
     body: form,
   });
-  return res.report;
+
+  const workspaceId = meta?.workspaceId?.trim() || '';
+  const reportId = meta?.reportId?.trim() || '';
+  const embedMode = workspaceId && reportId ? 'powerbi_service' : 'native_bi';
+
+  return upsertPbixReportFirestore(projectId, {
+    fileName: inspected.fileName,
+    fileSizeBytes: inspected.fileSizeBytes,
+    embedMode,
+    workspaceId,
+    reportId,
+    datasetId: meta?.datasetId?.trim() || '',
+    embedUrl: meta?.embedUrl?.trim() || '',
+    pages: inspected.pages,
+    tables: inspected.tables,
+    notes: inspected.notes,
+  });
 }
 
 export async function updatePbixConfig(
-  projectId: number,
+  projectId: string,
   config: {
     embedMode: 'native_bi' | 'powerbi_service';
     workspaceId?: string;
@@ -184,32 +216,42 @@ export async function updatePbixConfig(
     notes?: string;
   }
 ): Promise<PbixReport> {
-  const res = await apiFetch<{ report: PbixReport }>(`/api/pbix/config/${projectId}`, {
-    method: 'PUT',
-    body: JSON.stringify(config),
-  });
-  return res.report;
-}
+  if (config.embedUrl && !/^https:\/\/app\.powerbi\.com\//i.test(config.embedUrl.trim())) {
+    throw new Error("L'URL d'intégration doit commencer par https://app.powerbi.com/");
+  }
 
-export async function downloadPbixFile(projectId: number, fileName: string): Promise<void> {
-  await downloadWithAuth(`/api/pbix/download/${projectId}`, fileName);
+  const bundle = await getProjectBundleFirestore(projectId);
+  const current = bundle.pbixReport;
+
+  return upsertPbixReportFirestore(projectId, {
+    fileName: current?.fileName || `Dashboard_${bundle.project.projectCode}.pbix`,
+    fileSizeBytes: current?.fileSizeBytes || 0,
+    embedMode: config.embedMode === 'powerbi_service' ? 'powerbi_service' : 'native_bi',
+    workspaceId: config.workspaceId?.trim() || '',
+    reportId: config.reportId?.trim() || '',
+    datasetId: config.datasetId?.trim() || '',
+    embedUrl: config.embedUrl?.trim() || '',
+    pages: current?.pages || [],
+    tables: current?.tables || ['Projet', 'Phases', 'Planning', 'Experts', 'Affectations', 'RH', 'Contrôle RH'],
+    notes: config.notes?.trim() ?? current?.notes ?? '',
+  });
 }
 
 export async function fetchPowerBiStatus(): Promise<PowerBiConfigStatus & { defaultCapacityType: string }> {
-  return apiFetch('/api/powerbi/status');
+  const [serverStatus, settings] = await Promise.all([
+    apiFetch<PowerBiConfigStatus>('/api/powerbi/status'),
+    getPowerBiSettingsFirestore().catch(() => ({
+      defaultWorkspaceId: '',
+      defaultCapacityType: 'Prototype Natif (sans licence Embedded)',
+    })),
+  ]);
+  return {
+    ...serverStatus,
+    defaultWorkspaceId: settings.defaultWorkspaceId || serverStatus.defaultWorkspaceId,
+    defaultCapacityType: settings.defaultCapacityType,
+  };
 }
 
 export async function updatePowerBiSettings(defaultWorkspaceId: string, defaultCapacityType: string): Promise<void> {
-  await apiFetch('/api/powerbi/settings', {
-    method: 'PUT',
-    body: JSON.stringify({ defaultWorkspaceId, defaultCapacityType }),
-  });
-}
-
-export async function requestPowerBiEmbedToken(projectId: number): Promise<{
-  embedToken: string;
-  embedUrl: string;
-  expiration: string;
-}> {
-  return apiFetch(`/api/powerbi/embed-token/${projectId}`, { method: 'POST' });
+  await savePowerBiSettingsFirestore(defaultWorkspaceId, defaultCapacityType);
 }

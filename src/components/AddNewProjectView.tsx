@@ -33,11 +33,12 @@ import {
   uploadPbixFile,
   type ExcelParseResponse,
 } from '../services/api.ts';
+import { formatUiError } from '../services/firestoreErrors.ts';
 
 interface AddNewProjectViewProps {
-  editingProjectId: number | null;
+  editingProjectId: string | null;
   onCancelEdit: () => void;
-  onSavedProject: (projectId: number) => Promise<void>;
+  onSavedProject: (projectId: string) => Promise<void>;
 }
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -213,7 +214,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
         setEmbedUrl(bundle.pbixReport?.embedUrl || '');
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Erreur lors du chargement du projet.');
+        setError(formatUiError(err, 'Erreur lors du chargement du projet.'));
       })
       .finally(() => setLoadingInit(false));
   }, [editingProjectId]);
@@ -349,7 +350,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
 
       await onSavedProject(saved.project.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erreur lors de l'enregistrement.");
+      setError(formatUiError(err, "Erreur lors de l'enregistrement."));
     } finally {
       setSaving(false);
     }
@@ -366,7 +367,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
       const parsed = await parseExcelFile(file);
       setExcelPreview(parsed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur lors de la lecture du fichier Excel.');
+      setError(formatUiError(err, 'Erreur lors de la lecture du fichier Excel.'));
     }
   };
 
@@ -378,7 +379,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
       const res = await importExcelFile(excelFile, excelOverwrite);
       await onSavedProject(res.bundle.project.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erreur lors de l'importation Excel.");
+      setError(formatUiError(err, "Erreur lors de l'importation Excel."));
     } finally {
       setImportingExcel(false);
     }

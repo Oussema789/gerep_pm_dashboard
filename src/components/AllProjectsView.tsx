@@ -11,14 +11,15 @@ import {
 } from 'lucide-react';
 import type { Project, ProjectStatus } from '../types/project.ts';
 import { exportProjectExcel } from '../services/api.ts';
+import { formatUiError } from '../services/firestoreErrors.ts';
 import { formatCurrency, formatDateFr, getProjectStatusStyle } from '../utils/formatters.ts';
 import { GerepLogo } from './GerepLogo.tsx';
 
 interface AllProjectsViewProps {
   projects: Project[];
-  onOpenProject: (projectId: number) => void;
-  onEditProject: (projectId: number) => void;
-  onDeleteProject: (projectId: number) => Promise<void>;
+  onOpenProject: (projectId: string) => void;
+  onEditProject: (projectId: string) => void;
+  onDeleteProject: (projectId: string) => Promise<void>;
   onAddNewProject: () => void;
   onOpenExcelModal: () => void;
 }
@@ -37,8 +38,8 @@ export const AllProjectsView: React.FC<AllProjectsViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'ALL' | ProjectStatus>('ALL');
   const [sortKey, setSortKey] = useState<SortKey>('projectCode');
   const [sortAsc, setSortAsc] = useState(true);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
@@ -75,14 +76,14 @@ export const AllProjectsView: React.FC<AllProjectsViewProps> = ({
     }
   };
 
-  const handleConfirmDelete = async (id: number) => {
+  const handleConfirmDelete = async (id: string) => {
     setActionError(null);
     setDeletingId(id);
     try {
       await onDeleteProject(id);
       setConfirmDeleteId(null);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Erreur lors de la suppression.');
+      setActionError(formatUiError(err, 'Erreur lors de la suppression.'));
     } finally {
       setDeletingId(null);
     }
@@ -94,7 +95,7 @@ export const AllProjectsView: React.FC<AllProjectsViewProps> = ({
     try {
       await exportProjectExcel(p.id, p.projectCode);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Erreur lors de l'export Excel.");
+      setActionError(formatUiError(err, "Erreur lors de l'export Excel."));
     }
   };
 

@@ -524,7 +524,7 @@ export async function buildGerepWorkbookBuffer(bundle?: ProjectBundle): Promise<
         p?.projectCode ?? '405-26',
         p?.title ?? 'Mission de Consultants Techniques en Sauvegarde Environnementale et Sociale – Lot 1 Tunis Nord',
         p?.client ?? 'ONAS',
-        p?.projectManager ?? 'Sofiene Elleuch',
+        p?.projectManager ?? 'Admin',
         p?.year ?? 2026,
         p?.signatureDate ?? '2026-12-15',
         p?.startDate ?? '2026-12-30',
@@ -581,7 +581,7 @@ export async function buildGerepWorkbookBuffer(bundle?: ProjectBundle): Promise<
           phaseCode: 'Phase A',
           description: 'Tâche 1 – Collecte des données et examen contractuel',
           activityType: 'Tâche',
-          owner: 'Sofiene Elleuch',
+          owner: 'Admin',
           startDate: '2026-12-30',
           endDate: '2027-01-15',
           durationDays: 16,
@@ -628,7 +628,7 @@ export async function buildGerepWorkbookBuffer(bundle?: ProjectBundle): Promise<
     ? bundle.experts
     : [
         {
-          name: 'Sofiene Elleuch',
+          name: 'Admin',
           role: 'Chef de projet GEREP',
           positionCode: 'EXP-01',
           dailyRate: 877.5,
@@ -667,7 +667,7 @@ export async function buildGerepWorkbookBuffer(bundle?: ProjectBundle): Promise<
     ? bundle.assignments
     : [
         {
-          expertName: 'Sofiene Elleuch',
+          expertName: 'Admin',
           positionCode: 'Chef de projet GEREP',
           phaseCode: 'Phase A',
           taskCode: 'A.1',
@@ -709,7 +709,7 @@ export async function buildGerepWorkbookBuffer(bundle?: ProjectBundle): Promise<
     ? bundle.hrEntries
     : [
         {
-          expertName: 'Sofiene Elleuch',
+          expertName: 'Admin',
           role: 'Chef de projet GEREP',
           month: '2027-01',
           taskCode: 'T1',
@@ -759,7 +759,7 @@ export async function buildGerepWorkbookBuffer(bundle?: ProjectBundle): Promise<
     : [
         {
           period: '2026',
-          expertName: 'Sofiene Elleuch',
+          expertName: 'Admin',
           role: 'Chef de projet GEREP',
           budgetedDays: 260,
           consumedDays: 0,

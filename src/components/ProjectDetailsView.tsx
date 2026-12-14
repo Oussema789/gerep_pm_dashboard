@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
   FileSpreadsheet,
   FolderPlus,
+  Link2,
   Pencil,
   Upload,
 } from 'lucide-react';
@@ -12,6 +14,7 @@ import {
   fetchProjectBundle,
   uploadPbixFile,
 } from '../services/api.ts';
+import { formatUiError } from '../services/firestoreErrors.ts';
 import {
   formatCompactK,
   formatCurrency,
@@ -21,10 +24,10 @@ import { GerepLogo } from './GerepLogo.tsx';
 
 interface ProjectDetailsViewProps {
   projects: Project[];
-  selectedProjectId: number | null;
-  onSelectProject: (projectId: number) => void;
+  selectedProjectId: string | null;
+  onSelectProject: (projectId: string) => void;
   onBackToOverview: () => void;
-  onEditProject: (projectId: number) => void;
+  onEditProject: (projectId: string) => void;
   onAddNewProject: () => void;
   onOpenExcelModal: () => void;
   onProjectUpdated: () => Promise<void>;
@@ -65,14 +68,15 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
   const [rhExpert, setRhExpert] = useState('ALL');
   const [rhTask, setRhTask] = useState('ALL');
 
-  // Optional PBIX upload
+  // Optional PBIX upload & share link feedback
   const pbixInputRef = useRef<HTMLInputElement>(null);
   const [uploadingPbix, setUploadingPbix] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const activeId = selectedProjectId ?? projects[0]?.id ?? null;
 
-  const loadBundle = async (id: number) => {
+  const loadBundle = async (id: string) => {
     setLoading(true);
     setError(null);
     try {
@@ -81,7 +85,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
       setSelectedTreeExpert(data.assignments[0]?.expertName ?? data.experts[0]?.name ?? null);
       setSelectedTreePhase(data.assignments[0]?.phaseCode ?? data.phases[0]?.code ?? null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur lors du chargement du projet.');
+      setError(formatUiError(err, 'Erreur lors du chargement du projet.'));
     } finally {
       setLoading(false);
     }
@@ -99,9 +103,24 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
       setRhExpert('ALL');
       setRhTask('ALL');
       setNotice(null);
+      setCopiedLink(false);
       void loadBundle(activeId);
     }
   }, [activeId]);
+
+  const handleCopyShareLink = async () => {
+    if (!bundle) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('project', bundle.project.id);
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      setCopiedLink(true);
+      setNotice('Lien du projet copié. Toute personne connectée ouvrant ce lien accédera directement à ce projet.');
+      window.setTimeout(() => setCopiedLink(false), 3000);
+    } catch {
+      setNotice(`Lien du projet : ${url.toString()}`);
+    }
+  };
 
   const handlePbixUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -115,7 +134,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
       await onProjectUpdated();
       setNotice(`Fichier Power BI "${file.name}" associé au projet.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Échec de l'import .pbix.");
+      setError(formatUiError(err, "Échec de l'import .pbix."));
     } finally {
       setUploadingPbix(false);
       if (pbixInputRef.current) pbixInputRef.current.value = '';
@@ -403,7 +422,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
           <select
             aria-label="Sélectionner un projet"
             value={p.id}
-            onChange={(e) => onSelectProject(Number(e.target.value))}
+            onChange={(e) => onSelectProject(e.target.value)}
             className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#004890]"
           >
             {projects.map((proj) => (
@@ -415,6 +434,15 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleCopyShareLink()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#004890] bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg cursor-pointer"
+          >
+            {copiedLink ? <Check className="w-3.5 h-3.5 text-[#0A5C2B]" /> : <Link2 className="w-3.5 h-3.5" />}
+            <span>{copiedLink ? 'Lien copié' : 'Partager le lien'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => onEditProject(p.id)}

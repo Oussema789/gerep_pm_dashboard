@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, KeyRound, Lock, Server } from 'lucide-react';
+import { CheckCircle2, Cloud, Server, ShieldCheck } from 'lucide-react';
 import type { AuthUser, PowerBiConfigStatus } from '../types/project.ts';
-import { changePassword, fetchPowerBiStatus, updatePowerBiSettings } from '../services/api.ts';
+import { fetchPowerBiStatus, updatePowerBiSettings } from '../services/api.ts';
+import { formatUiError } from '../services/firestoreErrors.ts';
 
 interface SettingsViewProps {
   user: AuthUser;
@@ -12,12 +13,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
   const [defaultWorkspaceId, setDefaultWorkspaceId] = useState('');
   const [defaultCapacityType, setDefaultCapacityType] = useState('Prototype Natif (sans licence Embedded)');
   const [pbiSaved, setPbiSaved] = useState(false);
-
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [pwMessage, setPwMessage] = useState<string | null>(null);
-  const [pwError, setPwError] = useState<string | null>(null);
+  const [pbiError, setPbiError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchPowerBiStatus()
@@ -32,47 +28,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
   const handleSavePowerBi = async (e: React.FormEvent) => {
     e.preventDefault();
     setPbiSaved(false);
-    await updatePowerBiSettings(defaultWorkspaceId, defaultCapacityType);
-    setPbiSaved(true);
-  };
-
-  const handlePasswordChange = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPwMessage(null);
-    setPwError(null);
-    if (newPassword !== confirmPassword) {
-      setPwError('La confirmation ne correspond pas au nouveau mot de passe.');
-      return;
-    }
+    setPbiError(null);
     try {
-      await changePassword(currentPassword, newPassword);
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setPwMessage('Mot de passe mis à jour avec succès (hachage scrypt côté serveur).');
+      await updatePowerBiSettings(defaultWorkspaceId, defaultCapacityType);
+      setPbiSaved(true);
     } catch (err) {
-      setPwError(err instanceof Error ? err.message : 'Erreur lors du changement de mot de passe.');
+      setPbiError(formatUiError(err, 'Erreur lors de la sauvegarde des paramètres BI.'));
     }
   };
 
   return (
     <div className="space-y-6 max-w-4xl">
-      {/* User Profile & Security */}
+      {/* User Profile & Cloud Persistence */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
         <div className="flex items-center gap-2.5">
-          <Lock className="w-4 h-4 text-slate-700" />
-          <h2 className="font-display text-base font-semibold text-slate-900">
-            Compte & Sécurité d’authentification
+          <ShieldCheck className="w-4 h-4 text-[#0A5C2B]" />
+          <h2 className="font-display text-base font-semibold text-[#00346A]">
+            Session & Compte connecté
           </h2>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 bg-slate-50 border border-slate-200 rounded-lg text-xs">
           <div>
-            <div className="text-slate-500">Identifiant</div>
-            <div className="font-mono font-semibold text-slate-900 mt-0.5">{user.username}</div>
+            <div className="text-slate-500">Email connecté</div>
+            <div className="font-mono font-semibold text-slate-900 mt-0.5 truncate">{user.email || user.username}</div>
           </div>
           <div>
-            <div className="text-slate-500">Nom complet</div>
+            <div className="text-slate-500">Nom affiché</div>
             <div className="font-medium text-slate-900 mt-0.5">{user.fullName}</div>
           </div>
           <div>
@@ -81,71 +63,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
           </div>
         </div>
 
-        <form onSubmit={handlePasswordChange} className="space-y-4 pt-2">
-          <h3 className="text-sm font-medium text-slate-800 flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-slate-400" />
-            <span>Modifier le mot de passe administrateur</span>
-          </h3>
-
-          {pwMessage && (
-            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{pwMessage}</span>
-            </div>
-          )}
-          {pwError && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">{pwError}</div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Mot de passe actuel</label>
-              <input
-                type="password"
-                required
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Nouveau mot de passe</label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Confirmer</label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            className="px-4 py-2 bg-[#00346A] hover:bg-[#00264F] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
-          >
-            Mettre à jour le mot de passe
-          </button>
-        </form>
+        <div className="flex items-start gap-3 p-4 bg-[#6BB832]/10 border border-[#6BB832]/30 rounded-lg text-xs text-slate-700">
+          <Cloud className="w-4 h-4 text-[#0A5C2B] shrink-0 mt-0.5" />
+          <p className="leading-relaxed">
+            La session reste connectée automatiquement lors du rafraîchissement de la page jusqu’à déconnexion manuelle via{' '}
+            <strong>Logout</strong>. Tous les projets importés et modifiés sont enregistrés dans Cloud Firestore et disponibles sur tout lien partagé.
+          </p>
+        </div>
       </section>
 
       {/* Power BI Service Configuration */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
         <div className="flex items-center gap-2.5">
           <Server className="w-4 h-4 text-[#004890]" />
-          <h2 className="font-display text-base font-semibold text-slate-900">
+          <h2 className="font-display text-base font-semibold text-[#00346A]">
             Paramètres Power BI Service & Environnement
           </h2>
         </div>
@@ -170,6 +101,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
             </div>
           </div>
         </div>
+
+        {pbiError && (
+          <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">{pbiError}</div>
+        )}
 
         <form onSubmit={handleSavePowerBi} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -207,7 +142,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user }) => {
             >
               Enregistrer les paramètres BI
             </button>
-            {pbiSaved && <span className="text-xs text-[#0A5C2B] font-medium">Paramètres enregistrés.</span>}
+            {pbiSaved && (
+              <span className="inline-flex items-center gap-1.5 text-xs text-[#0A5C2B] font-medium">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Paramètres enregistrés dans le cloud.</span>
+              </span>
+            )}
           </div>
         </form>
       </section>

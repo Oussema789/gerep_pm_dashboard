@@ -10,17 +10,18 @@ import {
 } from 'lucide-react';
 import type { PbixReport, PowerBiConfigStatus, Project } from '../types/project.ts';
 import {
-  downloadPbixFile,
+  exportProjectExcel,
   fetchAllPbixReports,
   fetchPowerBiStatus,
   updatePbixConfig,
   uploadPbixFile,
 } from '../services/api.ts';
+import { formatUiError } from '../services/firestoreErrors.ts';
 import { formatDateFr, formatFileSize } from '../utils/formatters.ts';
 
 interface PowerBiReportsViewProps {
   projects: Project[];
-  onOpenProjectDashboard: (projectId: number) => void;
+  onOpenProjectDashboard: (projectId: string) => void;
 }
 
 export const PowerBiReportsView: React.FC<PowerBiReportsViewProps> = ({
@@ -30,7 +31,7 @@ export const PowerBiReportsView: React.FC<PowerBiReportsViewProps> = ({
   const [reports, setReports] = useState<PbixReport[]>([]);
   const [status, setStatus] = useState<(PowerBiConfigStatus & { defaultCapacityType: string }) | null>(null);
   const [loading, setLoading] = useState(true);
-  const [selectedProjectId, setSelectedProjectId] = useState<number>(projects[0]?.id ?? 0);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(projects[0]?.id ?? '');
   const [workspaceId, setWorkspaceId] = useState('');
   const [reportId, setReportId] = useState('');
   const [embedUrl, setEmbedUrl] = useState('');
@@ -45,7 +46,7 @@ export const PowerBiReportsView: React.FC<PowerBiReportsViewProps> = ({
       setReports(repList);
       setStatus(pbiStatus);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur lors du chargement des rapports Power BI.');
+      setError(formatUiError(err, 'Erreur lors du chargement des rapports Power BI.'));
     } finally {
       setLoading(false);
     }
@@ -72,7 +73,7 @@ export const PowerBiReportsView: React.FC<PowerBiReportsViewProps> = ({
       await loadData();
       setMessage(`Rapport "${file.name}" associé au projet avec succès.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Échec de l'import .pbix.");
+      setError(formatUiError(err, "Échec de l'import .pbix."));
     } finally {
       setUploading(false);
     }
@@ -93,7 +94,7 @@ export const PowerBiReportsView: React.FC<PowerBiReportsViewProps> = ({
       await loadData();
       setMessage('Configuration Power BI Service enregistrée.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.');
+      setError(formatUiError(err, 'Erreur lors de la sauvegarde.'));
     }
   };
 
@@ -141,7 +142,7 @@ export const PowerBiReportsView: React.FC<PowerBiReportsViewProps> = ({
               <label className="block text-xs font-medium text-slate-700 mb-1">Projet cible</label>
               <select
                 value={selectedProjectId}
-                onChange={(e) => setSelectedProjectId(Number(e.target.value))}
+                onChange={(e) => setSelectedProjectId(e.target.value)}
                 className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#004890]"
               >
                 {projects.map((p) => (
@@ -257,14 +258,14 @@ export const PowerBiReportsView: React.FC<PowerBiReportsViewProps> = ({
                         <ExternalLink className="w-3.5 h-3.5" />
                         <span>Ouvrir</span>
                       </button>
-                      {r.fileSizeBytes > 0 && (
+                      {r.projectCode && (
                         <button
                           type="button"
-                          onClick={() => void downloadPbixFile(r.projectId, r.fileName)}
+                          onClick={() => void exportProjectExcel(r.projectId, r.projectCode || 'projet')}
                           className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 cursor-pointer"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          <span>Télécharger</span>
+                          <span>Exporter Excel</span>
                         </button>
                       )}
                     </td>
@@ -321,10 +322,10 @@ export const PowerBiReportsView: React.FC<PowerBiReportsViewProps> = ({
           <div className="p-4 border border-slate-200 rounded-lg space-y-2">
             <div className="font-semibold text-slate-900">3. Solution Prototype & Hybride GEREP</div>
             <p className="text-slate-600 leading-relaxed">
-              Tant que la capacité Azure Embedded n’est pas provisionnée, cette plateforme stocke le fichier{' '}
-              <span className="font-mono">.pbix</span> sur le serveur, extrait automatiquement les pages et tables depuis{' '}
+              Tant que la capacité Azure Embedded n’est pas provisionnée, cette plateforme analyse le fichier{' '}
+              <span className="font-mono">.pbix</span> côté serveur, extrait automatiquement les pages et tables depuis{' '}
               <span className="font-mono">Report/Layout</span>, et restitue un tableau de bord BI multi-pages interactif
-              avec filtres persistants directement alimenté par la base SQLite.
+              avec filtres persistants directement alimenté par Cloud Firestore.
             </p>
             <div className="pt-1 font-mono text-[11px] text-[#0A5C2B]">
               Coût : 0 $ de licence additionnelle — Migration 1-clic vers Power BI Embedded via .env.

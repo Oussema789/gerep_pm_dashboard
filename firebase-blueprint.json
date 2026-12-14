@@ -1,0 +1,449 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile stored privately per UID",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["Collaborateur", "Chef de projet", "Admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "AdminEntry": {
+      "title": "AdminEntry",
+      "description": "Trusted admin marker document keyed by Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "PowerBiSettings": {
+      "title": "PowerBiSettings",
+      "description": "Workspace-wide Power BI settings document",
+      "type": "object",
+      "properties": {
+        "defaultWorkspaceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "defaultCapacityType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["defaultWorkspaceId", "defaultCapacityType", "updatedBy", "updatedAt"]
+    },
+    "ProjectDoc": {
+      "title": "ProjectDoc",
+      "description": "Top-level GEREP engineering project record shared across workspace",
+      "type": "object",
+      "properties": {
+        "projectCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "client": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "projectManager": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "year": {
+          "type": "number"
+        },
+        "signatureDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "endDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "contractDurationDays": {
+          "type": "number"
+        },
+        "durationMonths": {
+          "type": "number"
+        },
+        "contractAmount": {
+          "type": "number"
+        },
+        "billedAmount": {
+          "type": "number"
+        },
+        "progress": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["En cours", "Non démarré", "Achevé", "En retard"]
+        },
+        "sector": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "currency": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "currentPhaseNumber": {
+          "type": "number"
+        },
+        "currentPhaseStatus": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["seed", "excel", "manual"]
+        },
+        "phasesCount": {
+          "type": "number"
+        },
+        "expertNames": {
+          "type": "array"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["workspace"]
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "projectCode",
+        "title",
+        "client",
+        "projectManager",
+        "year",
+        "signatureDate",
+        "startDate",
+        "endDate",
+        "contractDurationDays",
+        "durationMonths",
+        "contractAmount",
+        "billedAmount",
+        "progress",
+        "status",
+        "sector",
+        "currency",
+        "currentPhaseNumber",
+        "currentPhaseStatus",
+        "sourceType",
+        "phasesCount",
+        "expertNames",
+        "visibility",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PhaseDoc": {
+      "title": "PhaseDoc",
+      "description": "Project phase tracking record",
+      "type": "object",
+      "properties": {
+        "orderIndex": { "type": "number" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 400 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "durationDays": { "type": "number" },
+        "progress": { "type": "number" },
+        "delayDays": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["À faire", "Non démarré", "En cours", "Terminé", "En retard", "Bloqué"]
+        }
+      },
+      "required": ["orderIndex", "code", "title", "startDate", "endDate", "durationDays", "progress", "delayDays", "status"]
+    },
+    "TaskDoc": {
+      "title": "TaskDoc",
+      "description": "Planning task, milestone, validation, or deliverable",
+      "type": "object",
+      "properties": {
+        "orderIndex": { "type": "number" },
+        "phaseCode": { "type": "string", "maxLength": 64 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 400 },
+        "activityType": {
+          "type": "string",
+          "enum": ["Phase", "Tâche", "Jalon", "Validation", "Livrable"]
+        },
+        "owner": { "type": "string", "maxLength": 200 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "durationDays": { "type": "number" },
+        "dependencies": { "type": "string", "maxLength": 200 },
+        "deliverables": { "type": "string", "maxLength": 400 },
+        "status": {
+          "type": "string",
+          "enum": ["À faire", "Non démarré", "En cours", "Terminé", "En retard", "Bloqué"]
+        },
+        "progress": { "type": "number" }
+      },
+      "required": [
+        "orderIndex",
+        "phaseCode",
+        "code",
+        "description",
+        "activityType",
+        "owner",
+        "startDate",
+        "endDate",
+        "durationDays",
+        "dependencies",
+        "deliverables",
+        "status",
+        "progress"
+      ]
+    },
+    "ExpertDoc": {
+      "title": "ExpertDoc",
+      "description": "Mobilized project team expert",
+      "type": "object",
+      "properties": {
+        "orderIndex": { "type": "number" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "role": { "type": "string", "maxLength": 200 },
+        "positionCode": { "type": "string", "maxLength": 64 },
+        "dailyRate": { "type": "number" },
+        "monthlyRate": { "type": "number" },
+        "plannedDays": { "type": "number" },
+        "actualDays": { "type": "number" },
+        "expertMonths": { "type": "number" }
+      },
+      "required": ["orderIndex", "name", "role", "positionCode", "dailyRate", "monthlyRate", "plannedDays", "actualDays", "expertMonths"]
+    },
+    "AssignmentDoc": {
+      "title": "AssignmentDoc",
+      "description": "Decomposition tree assignment entry",
+      "type": "object",
+      "properties": {
+        "orderIndex": { "type": "number" },
+        "expertName": { "type": "string", "maxLength": 200 },
+        "positionCode": { "type": "string", "maxLength": 200 },
+        "phaseCode": { "type": "string", "maxLength": 64 },
+        "taskCode": { "type": "string", "maxLength": 64 },
+        "taskLabel": { "type": "string", "maxLength": 400 },
+        "activityType": {
+          "type": "string",
+          "enum": ["Phase", "Tâche", "Jalon", "Validation", "Livrable"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["À faire", "Non démarré", "En cours", "Terminé", "En retard", "Bloqué"]
+        },
+        "interventionDays": { "type": "number" },
+        "workloadPct": { "type": "number" }
+      },
+      "required": [
+        "orderIndex",
+        "expertName",
+        "positionCode",
+        "phaseCode",
+        "taskCode",
+        "taskLabel",
+        "activityType",
+        "status",
+        "interventionDays",
+        "workloadPct"
+      ]
+    },
+    "HrEntryDoc": {
+      "title": "HrEntryDoc",
+      "description": "Task-level human resources and budget line item",
+      "type": "object",
+      "properties": {
+        "orderIndex": { "type": "number" },
+        "expertName": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "maxLength": 200 },
+        "month": { "type": "string", "maxLength": 32 },
+        "taskCode": { "type": "string", "maxLength": 64 },
+        "taskTitle": { "type": "string", "maxLength": 400 },
+        "expertMonths": { "type": "number" },
+        "monthlyRate": { "type": "number" },
+        "remunerationHt": { "type": "number" },
+        "budgetHt": { "type": "number" },
+        "plannedHours": { "type": "number" },
+        "actualHours": { "type": "number" },
+        "cost": { "type": "number" }
+      },
+      "required": [
+        "orderIndex",
+        "expertName",
+        "role",
+        "month",
+        "taskCode",
+        "taskTitle",
+        "expertMonths",
+        "monthlyRate",
+        "remunerationHt",
+        "budgetHt",
+        "plannedHours",
+        "actualHours",
+        "cost"
+      ]
+    },
+    "HrControlDoc": {
+      "title": "HrControlDoc",
+      "description": "Expert days budget vs consumed control record",
+      "type": "object",
+      "properties": {
+        "orderIndex": { "type": "number" },
+        "period": { "type": "string", "maxLength": 64 },
+        "expertName": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "maxLength": 200 },
+        "budgetedDays": { "type": "number" },
+        "consumedDays": { "type": "number" },
+        "remainingDays": { "type": "number" },
+        "variancePct": { "type": "number" },
+        "alertLevel": {
+          "type": "string",
+          "enum": ["Normal", "Vigilance", "Dépassement"]
+        }
+      },
+      "required": ["orderIndex", "period", "expertName", "role", "budgetedDays", "consumedDays", "remainingDays", "variancePct", "alertLevel"]
+    },
+    "PbixReportDoc": {
+      "title": "PbixReportDoc",
+      "description": "Power BI report metadata associated with a project",
+      "type": "object",
+      "properties": {
+        "fileName": { "type": "string", "maxLength": 255 },
+        "fileSizeBytes": { "type": "number" },
+        "uploadedAt": { "type": "string", "maxLength": 64 },
+        "embedMode": {
+          "type": "string",
+          "enum": ["native_bi", "powerbi_service"]
+        },
+        "workspaceId": { "type": "string", "maxLength": 128 },
+        "reportId": { "type": "string", "maxLength": 128 },
+        "datasetId": { "type": "string", "maxLength": 128 },
+        "embedUrl": { "type": "string", "maxLength": 500 },
+        "pages": { "type": "array" },
+        "tables": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["fileName", "fileSizeBytes", "uploadedAt", "embedMode", "workspaceId", "reportId", "datasetId", "embedUrl", "pages", "tables", "notes"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles keyed by UID"
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminEntry" },
+      "description": "Admin role membership markers"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PowerBiSettings" },
+      "description": "Workspace-wide settings documents"
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ProjectDoc" },
+      "description": "Shared GEREP projects"
+    },
+    "/projects/{projectId}/phases/{phaseId}": {
+      "schema": { "$ref": "#/entities/PhaseDoc" },
+      "description": "Phases belonging to a project"
+    },
+    "/projects/{projectId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/TaskDoc" },
+      "description": "Planning tasks/milestones belonging to a project"
+    },
+    "/projects/{projectId}/experts/{expertId}": {
+      "schema": { "$ref": "#/entities/ExpertDoc" },
+      "description": "Experts mobilized on a project"
+    },
+    "/projects/{projectId}/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/AssignmentDoc" },
+      "description": "Decomposition tree assignments for a project"
+    },
+    "/projects/{projectId}/hrEntries/{hrEntryId}": {
+      "schema": { "$ref": "#/entities/HrEntryDoc" },
+      "description": "Task-level HR & budget lines for a project"
+    },
+    "/projects/{projectId}/hrControls/{hrControlId}": {
+      "schema": { "$ref": "#/entities/HrControlDoc" },
+      "description": "HR control variance summaries for a project"
+    },
+    "/projects/{projectId}/pbixReports/{reportId}": {
+      "schema": { "$ref": "#/entities/PbixReportDoc" },
+      "description": "Associated Power BI report metadata for a project"
+    }
+  }
+}

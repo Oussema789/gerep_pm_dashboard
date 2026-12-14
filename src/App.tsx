@@ -4,15 +4,14 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { FileSpreadsheet, FolderPlus, Menu } from 'lucide-react';
+import { auth } from './firebase.ts';
 import type { AuthUser, PortfolioSummary, Project, ProjectOverviewMeta } from './types/project.ts';
-import {
-  deleteProject,
-  fetchPortfolioMeta,
-  fetchPortfolioSummary,
-  fetchProjects,
-  setAuthToken,
-} from './services/api.ts';
+import { deleteProject, fetchPortfolioSnapshot } from './services/api.ts';
+import { ensureUserProfile } from './services/firestoreProjects.ts';
+import { formatUiError } from './services/firestoreErrors.ts';
+import { GerepLogo } from './components/GerepLogo.tsx';
 import { LoginView } from './components/LoginView.tsx';
 import { Sidebar, type NavSection } from './components/Sidebar.tsx';
 import { OverviewDashboard } from './components/OverviewDashboard.tsx';
@@ -32,9 +31,31 @@ const SECTION_TITLES: Record<NavSection, string> = {
   settings: 'Settings',
 };
 
+function readInitialProjectFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  const param = new URLSearchParams(window.location.search).get('project');
+  return param && /^[a-zA-Z0-9_-]{1,128}$/.test(param) ? param : null;
+}
+
+function syncProjectQueryParam(projectId: string | null): void {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (projectId) {
+    url.searchParams.set('project', projectId);
+  } else {
+    url.searchParams.delete('project');
+  }
+  window.history.replaceState(null, '', url.toString());
+}
+
 export default function App() {
+  const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [activeSection, setActiveSection] = useState<NavSection>('overview');
+  const [initialUrlProject] = useState<string | null>(() => readInitialProjectFromUrl());
+
+  const [activeSection, setActiveSection] = useState<NavSection>(() =>
+    readInitialProjectFromUrl() ? 'project-details' : 'overview'
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [excelModalOpen, setExcelModalOpen] = useState(false);
 
@@ -44,52 +65,94 @@ export default function App() {
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
 
-  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
-  const [editingProjectId, setEditingProjectId] = useState<number | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(() => readInitialProjectFromUrl());
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      if (!firebaseUser) {
+        setUser(null);
+        setAuthReady(true);
+        return;
+      }
+
+      void ensureUserProfile(firebaseUser)
+        .then((profile) => {
+          setUser(profile);
+        })
+        .catch((err) => {
+          setDataError(formatUiError(err, 'Erreur lors du chargement du profil utilisateur.'));
+          setUser({
+            id: firebaseUser.uid,
+            uid: firebaseUser.uid,
+            username: firebaseUser.email || firebaseUser.uid,
+            fullName:
+              firebaseUser.displayName && !/sofiene\s+elleuch/i.test(firebaseUser.displayName)
+                ? firebaseUser.displayName
+                : 'Admin',
+            role: 'Chef de projet',
+            email: firebaseUser.email || '',
+          });
+        })
+        .finally(() => {
+          setAuthReady(true);
+        });
+    });
+
+    return () => unsubscribe();
+  }, []);
 
   const refreshPortfolio = useCallback(async () => {
     setLoadingData(true);
     setDataError(null);
     try {
-      const [projList, metaList, sum] = await Promise.all([
-        fetchProjects(),
-        fetchPortfolioMeta(),
-        fetchPortfolioSummary(),
-      ]);
-      setProjects(projList);
-      setProjectMeta(metaList);
-      setSummary(sum);
+      const snapshot = await fetchPortfolioSnapshot();
+      setProjects(snapshot.projects);
+      setProjectMeta(snapshot.meta);
+      setSummary(snapshot.summary);
       setSelectedProjectId((prev) => {
-        if (prev && projList.some((p) => p.id === prev)) return prev;
-        const p40526 = projList.find((p) => p.projectCode === '405-26');
-        return p40526?.id ?? projList[0]?.id ?? null;
+        if (prev && snapshot.projects.some((p) => p.id === prev)) return prev;
+        if (initialUrlProject && snapshot.projects.some((p) => p.id === initialUrlProject)) {
+          return initialUrlProject;
+        }
+        const p40526 = snapshot.projects.find((p) => p.projectCode === '405-26');
+        return p40526?.id ?? snapshot.projects[0]?.id ?? null;
       });
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Erreur lors du chargement du portefeuille.');
+      setDataError(formatUiError(err, 'Erreur lors du chargement du portefeuille.'));
     } finally {
       setLoadingData(false);
     }
-  }, []);
+  }, [initialUrlProject]);
 
   useEffect(() => {
-    if (user) {
+    if (authReady && user) {
       void refreshPortfolio();
     }
-  }, [user, refreshPortfolio]);
+  }, [authReady, user, refreshPortfolio]);
+
+  useEffect(() => {
+    if (activeSection === 'project-details' && selectedProjectId) {
+      syncProjectQueryParam(selectedProjectId);
+    } else if (activeSection !== 'project-details') {
+      syncProjectQueryParam(null);
+    }
+  }, [activeSection, selectedProjectId]);
 
   const handleLoginSuccess = (authenticatedUser: AuthUser) => {
     setUser(authenticatedUser);
-    setActiveSection('overview');
+    setActiveSection(initialUrlProject ? 'project-details' : 'overview');
   };
 
-  const handleLogout = () => {
-    setAuthToken(null);
+  const handleLogout = async () => {
+    await signOut(auth);
     setUser(null);
     setProjects([]);
     setProjectMeta([]);
     setSummary(null);
     setSelectedProjectId(null);
     setEditingProjectId(null);
+    syncProjectQueryParam(null);
   };
 
   const handleSelectSection = (section: NavSection) => {
@@ -99,27 +162,37 @@ export default function App() {
     setActiveSection(section);
   };
 
-  const handleOpenProject = (projectId: number) => {
+  const handleOpenProject = (projectId: string) => {
     setSelectedProjectId(projectId);
     setActiveSection('project-details');
   };
 
-  const handleEditProject = (projectId: number) => {
+  const handleEditProject = (projectId: string) => {
     setEditingProjectId(projectId);
     setActiveSection('add-project');
   };
 
-  const handleDeleteProject = async (projectId: number) => {
+  const handleDeleteProject = async (projectId: string) => {
     await deleteProject(projectId);
     await refreshPortfolio();
   };
 
-  const handleSavedProject = async (projectId: number) => {
+  const handleSavedProject = async (projectId: string) => {
     setEditingProjectId(null);
-    await refreshPortfolio();
     setSelectedProjectId(projectId);
     setActiveSection('project-details');
+    await refreshPortfolio();
   };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 gap-4">
+        <GerepLogo />
+        <div className="w-32 h-1 bg-[#6BB832] rounded-full animate-pulse" />
+        <p className="text-xs text-slate-500 font-medium">Chargement de la session GEREP...</p>
+      </div>
+    );
+  }
 
   if (!user) {
     return <LoginView onLoginSuccess={handleLoginSuccess} />;
@@ -130,7 +203,7 @@ export default function App() {
       <Sidebar
         activeSection={activeSection}
         onSelectSection={handleSelectSection}
-        onLogout={handleLogout}
+        onLogout={() => void handleLogout()}
         user={user}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}

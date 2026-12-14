@@ -1,0 +1,435 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Reusable hardened primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Supports both Email/Password and federated Firebase Auth users
+    function isAuthenticated() {
+      return isSignedIn();
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        (request.auth.token.email_verified == true && request.auth.token.email == 'oussamakhlifi000@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNonNegNum(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    function isValidTaskStatus(val) {
+      return val is string && val.size() <= 32 && val in ['À faire', 'Non démarré', 'En cours', 'Terminé', 'En retard', 'Bloqué'];
+    }
+
+    function isValidActivityType(val) {
+      return val is string && val.size() <= 32 && val in ['Phase', 'Tâche', 'Jalon', 'Validation', 'Livrable'];
+    }
+
+    function isValidProjectStatus(val) {
+      return val is string && val.size() <= 32 && val in ['En cours', 'Non démarré', 'Achevé', 'En retard'];
+    }
+
+    // Validation Blueprints (anti-update-gap, no existing()/diff() inside helpers)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isStr(data.displayName, 1, 120)
+        && data.role is string && data.role.size() <= 32
+        && data.role in ['Collaborateur', 'Chef de projet', 'Admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminEntry(data, userId) {
+      return data.keys().hasAll(['uid', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'grantedAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.grantedAt is timestamp;
+    }
+
+    function isValidPowerBiSettings(data) {
+      return data.keys().hasAll(['defaultWorkspaceId', 'defaultCapacityType', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['defaultWorkspaceId', 'defaultCapacityType', 'updatedBy', 'updatedAt'])
+        && isStr(data.defaultWorkspaceId, 0, 128)
+        && isStr(data.defaultCapacityType, 1, 128)
+        && data.updatedBy == request.auth.uid
+        && isValidId(data.updatedBy)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'projectCode', 'title', 'client', 'projectManager', 'year',
+          'signatureDate', 'startDate', 'endDate', 'contractDurationDays',
+          'durationMonths', 'contractAmount', 'billedAmount', 'progress',
+          'status', 'sector', 'currency', 'currentPhaseNumber',
+          'currentPhaseStatus', 'sourceType', 'phasesCount', 'expertNames',
+          'visibility', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'projectCode', 'title', 'client', 'projectManager', 'year',
+          'signatureDate', 'startDate', 'endDate', 'contractDurationDays',
+          'durationMonths', 'contractAmount', 'billedAmount', 'progress',
+          'status', 'sector', 'currency', 'currentPhaseNumber',
+          'currentPhaseStatus', 'sourceType', 'phasesCount', 'expertNames',
+          'visibility', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isStr(data.projectCode, 1, 64)
+        && isStr(data.title, 1, 400)
+        && isStr(data.client, 1, 200)
+        && isStr(data.projectManager, 1, 200)
+        && (data.year is int || data.year is float) && data.year >= 1990 && data.year <= 2100
+        && isStr(data.signatureDate, 0, 32)
+        && isStr(data.startDate, 1, 32)
+        && isStr(data.endDate, 1, 32)
+        && isNonNegNum(data.contractDurationDays)
+        && isNonNegNum(data.durationMonths)
+        && isNonNegNum(data.contractAmount)
+        && isNonNegNum(data.billedAmount)
+        && isNonNegNum(data.progress) && data.progress <= 100
+        && isValidProjectStatus(data.status)
+        && isStr(data.sector, 0, 200)
+        && isStr(data.currency, 1, 16)
+        && isNonNegNum(data.currentPhaseNumber)
+        && isStr(data.currentPhaseStatus, 0, 200)
+        && data.sourceType is string && data.sourceType.size() <= 16
+        && data.sourceType in ['seed', 'excel', 'manual']
+        && isNonNegNum(data.phasesCount)
+        && data.expertNames is list && data.expertNames.size() <= 50
+        && (data.expertNames.size() == 0 || (data.expertNames[0] is string && data.expertNames[0].size() <= 200))
+        && data.visibility == 'workspace'
+        && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPhase(data) {
+      return data.keys().hasAll(['orderIndex', 'code', 'title', 'startDate', 'endDate', 'durationDays', 'progress', 'delayDays', 'status'])
+        && data.keys().hasOnly(['orderIndex', 'code', 'title', 'startDate', 'endDate', 'durationDays', 'progress', 'delayDays', 'status'])
+        && isNonNegNum(data.orderIndex)
+        && isStr(data.code, 1, 64)
+        && isStr(data.title, 0, 400)
+        && isStr(data.startDate, 0, 32)
+        && isStr(data.endDate, 0, 32)
+        && isNonNegNum(data.durationDays)
+        && isNonNegNum(data.progress) && data.progress <= 100
+        && isNonNegNum(data.delayDays)
+        && isValidTaskStatus(data.status);
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['orderIndex', 'phaseCode', 'code', 'description', 'activityType', 'owner', 'startDate', 'endDate', 'durationDays', 'dependencies', 'deliverables', 'status', 'progress'])
+        && data.keys().hasOnly(['orderIndex', 'phaseCode', 'code', 'description', 'activityType', 'owner', 'startDate', 'endDate', 'durationDays', 'dependencies', 'deliverables', 'status', 'progress'])
+        && isNonNegNum(data.orderIndex)
+        && isStr(data.phaseCode, 0, 64)
+        && isStr(data.code, 1, 64)
+        && isStr(data.description, 0, 400)
+        && isValidActivityType(data.activityType)
+        && isStr(data.owner, 0, 200)
+        && isStr(data.startDate, 0, 32)
+        && isStr(data.endDate, 0, 32)
+        && isNonNegNum(data.durationDays)
+        && isStr(data.dependencies, 0, 200)
+        && isStr(data.deliverables, 0, 400)
+        && isValidTaskStatus(data.status)
+        && isNonNegNum(data.progress) && data.progress <= 100;
+    }
+
+    function isValidExpert(data) {
+      return data.keys().hasAll(['orderIndex', 'name', 'role', 'positionCode', 'dailyRate', 'monthlyRate', 'plannedDays', 'actualDays', 'expertMonths'])
+        && data.keys().hasOnly(['orderIndex', 'name', 'role', 'positionCode', 'dailyRate', 'monthlyRate', 'plannedDays', 'actualDays', 'expertMonths'])
+        && isNonNegNum(data.orderIndex)
+        && isStr(data.name, 1, 200)
+        && isStr(data.role, 0, 200)
+        && isStr(data.positionCode, 0, 64)
+        && isNonNegNum(data.dailyRate)
+        && isNonNegNum(data.monthlyRate)
+        && isNonNegNum(data.plannedDays)
+        && isNonNegNum(data.actualDays)
+        && isNonNegNum(data.expertMonths);
+    }
+
+    function isValidAssignment(data) {
+      return data.keys().hasAll(['orderIndex', 'expertName', 'positionCode', 'phaseCode', 'taskCode', 'taskLabel', 'activityType', 'status', 'interventionDays', 'workloadPct'])
+        && data.keys().hasOnly(['orderIndex', 'expertName', 'positionCode', 'phaseCode', 'taskCode', 'taskLabel', 'activityType', 'status', 'interventionDays', 'workloadPct'])
+        && isNonNegNum(data.orderIndex)
+        && isStr(data.expertName, 0, 200)
+        && isStr(data.positionCode, 0, 200)
+        && isStr(data.phaseCode, 0, 64)
+        && isStr(data.taskCode, 0, 64)
+        && isStr(data.taskLabel, 0, 400)
+        && isValidActivityType(data.activityType)
+        && isValidTaskStatus(data.status)
+        && isNonNegNum(data.interventionDays)
+        && isNonNegNum(data.workloadPct) && data.workloadPct <= 100;
+    }
+
+    function isValidHrEntry(data) {
+      return data.keys().hasAll(['orderIndex', 'expertName', 'role', 'month', 'taskCode', 'taskTitle', 'expertMonths', 'monthlyRate', 'remunerationHt', 'budgetHt', 'plannedHours', 'actualHours', 'cost'])
+        && data.keys().hasOnly(['orderIndex', 'expertName', 'role', 'month', 'taskCode', 'taskTitle', 'expertMonths', 'monthlyRate', 'remunerationHt', 'budgetHt', 'plannedHours', 'actualHours', 'cost'])
+        && isNonNegNum(data.orderIndex)
+        && isStr(data.expertName, 0, 200)
+        && isStr(data.role, 0, 200)
+        && isStr(data.month, 0, 32)
+        && isStr(data.taskCode, 0, 64)
+        && isStr(data.taskTitle, 0, 400)
+        && isNonNegNum(data.expertMonths)
+        && isNonNegNum(data.monthlyRate)
+        && isNonNegNum(data.remunerationHt)
+        && isNonNegNum(data.budgetHt)
+        && isNonNegNum(data.plannedHours)
+        && isNonNegNum(data.actualHours)
+        && isNonNegNum(data.cost);
+    }
+
+    function isValidHrControl(data) {
+      return data.keys().hasAll(['orderIndex', 'period', 'expertName', 'role', 'budgetedDays', 'consumedDays', 'remainingDays', 'variancePct', 'alertLevel'])
+        && data.keys().hasOnly(['orderIndex', 'period', 'expertName', 'role', 'budgetedDays', 'consumedDays', 'remainingDays', 'variancePct', 'alertLevel'])
+        && isNonNegNum(data.orderIndex)
+        && isStr(data.period, 0, 64)
+        && isStr(data.expertName, 0, 200)
+        && isStr(data.role, 0, 200)
+        && isNonNegNum(data.budgetedDays)
+        && isNonNegNum(data.consumedDays)
+        && (data.remainingDays is int || data.remainingDays is float)
+        && (data.variancePct is int || data.variancePct is float)
+        && data.alertLevel is string && data.alertLevel.size() <= 32
+        && data.alertLevel in ['Normal', 'Vigilance', 'Dépassement'];
+    }
+
+    function isValidPbixReport(data) {
+      return data.keys().hasAll(['fileName', 'fileSizeBytes', 'uploadedAt', 'embedMode', 'workspaceId', 'reportId', 'datasetId', 'embedUrl', 'pages', 'tables', 'notes'])
+        && data.keys().hasOnly(['fileName', 'fileSizeBytes', 'uploadedAt', 'embedMode', 'workspaceId', 'reportId', 'datasetId', 'embedUrl', 'pages', 'tables', 'notes'])
+        && isStr(data.fileName, 1, 255)
+        && isNonNegNum(data.fileSizeBytes)
+        && isStr(data.uploadedAt, 1, 64)
+        && data.embedMode is string && data.embedMode.size() <= 32
+        && data.embedMode in ['native_bi', 'powerbi_service']
+        && isStr(data.workspaceId, 0, 128)
+        && isStr(data.reportId, 0, 128)
+        && isStr(data.datasetId, 0, 128)
+        && isStr(data.embedUrl, 0, 500)
+        && data.pages is list && data.pages.size() <= 30
+        && data.tables is list && data.tables.size() <= 50
+        && (data.tables.size() == 0 || (data.tables[0] is string && data.tables[0].size() <= 120))
+        && isStr(data.notes, 0, 1000);
+    }
+
+    // Master Gate helpers for project subcollections
+    function parentProject(projectId) {
+      return get(/databases/$(database)/documents/projects/$(projectId));
+    }
+
+    function parentProjectAfter(projectId) {
+      return getAfter(/databases/$(database)/documents/projects/$(projectId));
+    }
+
+    function canAccessProjectData(projectData) {
+      return isAdmin() || projectData.ownerId == request.auth.uid || projectData.visibility == 'workspace';
+    }
+
+    function canCreateChild(projectId) {
+      return isAuthenticated()
+        && isValidId(projectId)
+        && existsAfter(/databases/$(database)/documents/projects/$(projectId))
+        && canAccessProjectData(parentProjectAfter(projectId).data)
+        && (parentProjectAfter(projectId).data.status != 'Achevé' || isAdmin());
+    }
+
+    function canModifyChild(projectId) {
+      return isAuthenticated()
+        && isValidId(projectId)
+        && exists(/databases/$(database)/documents/projects/$(projectId))
+        && canAccessProjectData(parentProject(projectId).data)
+        && (parentProject(projectId).data.status != 'Achevé' || isAdmin());
+    }
+
+    function canReadChild(projectId) {
+      return isAuthenticated()
+        && isValidId(projectId)
+        && exists(/databases/$(database)/documents/projects/$(projectId))
+        && canAccessProjectData(parentProject(projectId).data);
+    }
+
+    // Collection: /users/{userId} (Pillar 6: PII isolation & owner-only reads)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role in ['Collaborateur', 'Chef de projet'] || isAdmin());
+      allow update: if isAuthenticated()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Collection: /admins/{userId}
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(userId) && isValidAdminEntry(incoming(), userId) && incoming().grantedAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Collection: /settings/{settingId}
+    match /settings/{settingId} {
+      allow get: if isAuthenticated() && isValidId(settingId);
+      allow list: if false;
+      allow create: if isAuthenticated() && isValidId(settingId) && isValidPowerBiSettings(incoming());
+      allow update: if isAuthenticated() && isValidId(settingId) && isValidPowerBiSettings(incoming())
+        && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['defaultWorkspaceId', 'defaultCapacityType', 'updatedBy', 'updatedAt']));
+      allow delete: if isAdmin() && isValidId(settingId);
+    }
+
+    // Collection: /test/{docId} (startup connectivity check)
+    match /test/{docId} {
+      allow get: if isAuthenticated() && isValidId(docId);
+      allow list, write: if false;
+    }
+
+    // Collection: /projects/{projectId}
+    match /projects/{projectId} {
+      allow get: if isAuthenticated() && isValidId(projectId) && canAccessProjectData(existing());
+      allow list: if isAuthenticated() && (
+        resource.data.visibility == 'workspace' ||
+        resource.data.ownerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isAuthenticated()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthenticated()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && (
+          isAdmin() ||
+          (
+            canAccessProjectData(existing())
+            && existing().status != 'Achevé'
+            && incoming().ownerId == existing().ownerId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'projectCode', 'title', 'client', 'projectManager', 'year',
+              'signatureDate', 'startDate', 'endDate', 'contractDurationDays',
+              'durationMonths', 'contractAmount', 'billedAmount', 'progress',
+              'status', 'sector', 'currency', 'currentPhaseNumber',
+              'currentPhaseStatus', 'sourceType', 'phasesCount', 'expertNames',
+              'visibility', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAuthenticated()
+        && isValidId(projectId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      match /phases/{phaseId} {
+        allow get, list: if canReadChild(projectId);
+        allow create: if canCreateChild(projectId) && isValidId(phaseId) && isValidPhase(incoming());
+        allow update: if canModifyChild(projectId) && isValidId(phaseId) && isValidPhase(incoming())
+          && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'code', 'title', 'startDate', 'endDate', 'durationDays', 'progress', 'delayDays', 'status']));
+        allow delete: if canModifyChild(projectId) && isValidId(phaseId);
+      }
+
+      match /tasks/{taskId} {
+        allow get, list: if canReadChild(projectId);
+        allow create: if canCreateChild(projectId) && isValidId(taskId) && isValidTask(incoming());
+        allow update: if canModifyChild(projectId) && isValidId(taskId) && isValidTask(incoming())
+          && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'phaseCode', 'code', 'description', 'activityType', 'owner', 'startDate', 'endDate', 'durationDays', 'dependencies', 'deliverables', 'status', 'progress']));
+        allow delete: if canModifyChild(projectId) && isValidId(taskId);
+      }
+
+      match /experts/{expertId} {
+        allow get, list: if canReadChild(projectId);
+        allow create: if canCreateChild(projectId) && isValidId(expertId) && isValidExpert(incoming());
+        allow update: if canModifyChild(projectId) && isValidId(expertId) && isValidExpert(incoming())
+          && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'name', 'role', 'positionCode', 'dailyRate', 'monthlyRate', 'plannedDays', 'actualDays', 'expertMonths']));
+        allow delete: if canModifyChild(projectId) && isValidId(expertId);
+      }
+
+      match /assignments/{assignmentId} {
+        allow get, list: if canReadChild(projectId);
+        allow create: if canCreateChild(projectId) && isValidId(assignmentId) && isValidAssignment(incoming());
+        allow update: if canModifyChild(projectId) && isValidId(assignmentId) && isValidAssignment(incoming())
+          && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'expertName', 'positionCode', 'phaseCode', 'taskCode', 'taskLabel', 'activityType', 'status', 'interventionDays', 'workloadPct']));
+        allow delete: if canModifyChild(projectId) && isValidId(assignmentId);
+      }
+
+      match /hrEntries/{hrEntryId} {
+        allow get, list: if canReadChild(projectId);
+        allow create: if canCreateChild(projectId) && isValidId(hrEntryId) && isValidHrEntry(incoming());
+        allow update: if canModifyChild(projectId) && isValidId(hrEntryId) && isValidHrEntry(incoming())
+          && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'expertName', 'role', 'month', 'taskCode', 'taskTitle', 'expertMonths', 'monthlyRate', 'remunerationHt', 'budgetHt', 'plannedHours', 'actualHours', 'cost']));
+        allow delete: if canModifyChild(projectId) && isValidId(hrEntryId);
+      }
+
+      match /hrControls/{hrControlId} {
+        allow get, list: if canReadChild(projectId);
+        allow create: if canCreateChild(projectId) && isValidId(hrControlId) && isValidHrControl(incoming());
+        allow update: if canModifyChild(projectId) && isValidId(hrControlId) && isValidHrControl(incoming())
+          && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'period', 'expertName', 'role', 'budgetedDays', 'consumedDays', 'remainingDays', 'variancePct', 'alertLevel']));
+        allow delete: if canModifyChild(projectId) && isValidId(hrControlId);
+      }
+
+      match /pbixReports/{reportId} {
+        allow get, list: if canReadChild(projectId);
+        allow create: if canCreateChild(projectId) && isValidId(reportId) && isValidPbixReport(incoming());
+        allow update: if canModifyChild(projectId) && isValidId(reportId) && isValidPbixReport(incoming())
+          && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['fileName', 'fileSizeBytes', 'uploadedAt', 'embedMode', 'workspaceId', 'reportId', 'datasetId', 'embedUrl', 'pages', 'tables', 'notes']));
+        allow delete: if canModifyChild(projectId) && isValidId(reportId);
+      }
+    }
+  }
+}

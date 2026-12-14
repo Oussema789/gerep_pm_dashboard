@@ -6,11 +6,12 @@ import {
   parseExcelFile,
   type ExcelParseResponse,
 } from '../services/api.ts';
+import { formatUiError } from '../services/firestoreErrors.ts';
 
 interface ExcelUploadModalProps {
   open: boolean;
   onClose: () => void;
-  onImportedProject: (projectId: number) => Promise<void>;
+  onImportedProject: (projectId: string) => Promise<void>;
 }
 
 export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
@@ -38,7 +39,7 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
       const parsed = await parseExcelFile(selected);
       setPreview(parsed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur lors de la lecture du fichier Excel.');
+      setError(formatUiError(err, 'Erreur lors de la lecture du fichier Excel.'));
     } finally {
       setParsing(false);
     }
@@ -55,7 +56,7 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
       setPreview(null);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erreur lors de l'importation Excel.");
+      setError(formatUiError(err, "Erreur lors de l'importation Excel."));
     } finally {
       setImporting(false);
     }

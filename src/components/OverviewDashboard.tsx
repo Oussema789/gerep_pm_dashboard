@@ -10,8 +10,8 @@ interface OverviewDashboardProps {
   projectMeta: ProjectOverviewMeta[];
   summary: PortfolioSummary | null;
   loading: boolean;
-  onOpenProject: (projectId: number) => void;
-  onEditProject: (projectId: number) => void;
+  onOpenProject: (projectId: string) => void;
+  onEditProject: (projectId: string) => void;
   onAddNewProject: () => void;
   onOpenExcelModal: () => void;
 }
@@ -32,7 +32,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const [selectedYear, setSelectedYear] = useState('ALL');
 
   const metaMap = useMemo(() => {
-    const map = new Map<number, ProjectOverviewMeta>();
+    const map = new Map<string, ProjectOverviewMeta>();
     for (const m of projectMeta) map.set(m.projectId, m);
     return map;
   }, [projectMeta]);
