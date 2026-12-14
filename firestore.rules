@@ -265,16 +265,14 @@ service cloud.firestore {
       return isAuthenticated()
         && isValidId(projectId)
         && existsAfter(/databases/$(database)/documents/projects/$(projectId))
-        && canAccessProjectData(parentProjectAfter(projectId).data)
-        && (parentProjectAfter(projectId).data.status != 'Achevé' || isAdmin());
+        && canAccessProjectData(parentProjectAfter(projectId).data);
     }
 
     function canModifyChild(projectId) {
       return isAuthenticated()
         && isValidId(projectId)
         && exists(/databases/$(database)/documents/projects/$(projectId))
-        && canAccessProjectData(parentProject(projectId).data)
-        && (parentProject(projectId).data.status != 'Achevé' || isAdmin());
+        && canAccessProjectData(parentProject(projectId).data);
     }
 
     function canDeleteChild(projectId) {
@@ -345,11 +343,12 @@ service cloud.firestore {
 
     // Collection: /projects/{projectId}
     match /projects/{projectId} {
-      allow get: if isAuthenticated() && isValidId(projectId) && canAccessProjectData(existing());
+      allow get: if isAuthenticated()
+        && isValidId(projectId)
+        && (resource == null || canAccessProjectData(existing()));
       allow list: if isAuthenticated() && (
         resource.data.visibility == 'workspace' ||
-        resource.data.ownerId == request.auth.uid ||
-        isAdmin()
+        resource.data.ownerId == request.auth.uid
       );
       allow create: if isAuthenticated()
         && isValidId(projectId)
@@ -364,7 +363,6 @@ service cloud.firestore {
           isAdmin() ||
           (
             canAccessProjectData(existing())
-            && existing().status != 'Achevé'
             && incoming().ownerId == existing().ownerId
             && incoming().createdAt == existing().createdAt
             && incoming().updatedAt == request.time

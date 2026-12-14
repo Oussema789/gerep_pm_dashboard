@@ -59,7 +59,8 @@ export function formatUiError(err: unknown, fallback: string): string {
     const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
     if (parsed && typeof parsed.error === 'string' && parsed.operationType) {
       if (/permission|insufficient/i.test(parsed.error)) {
-        return 'Accès Firestore refusé. Vérifiez que vous êtes bien connecté avec un compte autorisé.';
+        const ctx = parsed.path ? ` (${parsed.operationType} : ${parsed.path})` : '';
+        return `Accès Firestore refusé${ctx}. Vérifiez que vous êtes bien connecté avec un compte autorisé.`;
       }
       if (/offline|network/i.test(parsed.error)) {
         return 'Connexion réseau indisponible pour contacter la base Cloud Firestore.';

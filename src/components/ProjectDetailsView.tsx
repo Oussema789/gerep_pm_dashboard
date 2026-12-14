@@ -40,6 +40,33 @@ type ProjectDashboardPage = 'sommaire' | 'gantt' | 'arborescence' | 'rh';
 
 const CHART_COLORS = ['#004890', '#6BB832', '#0A5C2B', '#0EA5E9', '#EA580C'];
 
+const normalizePhaseToken = (val: string): string =>
+  val
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const extractShortPhaseToken = (val: string): string => {
+  const head = normalizePhaseToken(val).split(/[:\-–—]/)[0]?.trim() || '';
+  const stripped = head.replace(/^phase\s*/i, '').trim();
+  return stripped || head;
+};
+
+const extractTaskPhaseCandidates = (taskCode: string): string[] => {
+  const norm = normalizePhaseToken(taskCode).replace(/^phase\s*/i, '').trim();
+  if (!norm) return [];
+  const candidates = new Set<string>();
+  const delimited = norm.match(/^([a-z0-9]+)(?:[.\-\s_:]|$)/);
+  if (delimited?.[1]) candidates.add(delimited[1]);
+  const alphaNum = norm.match(/^([a-z]+)\d+/);
+  if (alphaNum?.[1]) candidates.add(alphaNum[1]);
+  const phNum = norm.match(/^ph?(\d+)(?:[.\-\s_:]|$)/);
+  if (phNum?.[1]) candidates.add(phNum[1]);
+  return Array.from(candidates);
+};
+
 export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
   projects,
   selectedProjectId,
@@ -176,31 +203,130 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
     return { minMs, maxMs, years };
   }, [bundle]);
 
+  const knownPhaseShortTokens = useMemo(
+    () => new Set((bundle?.phases || []).map((ph) => extractShortPhaseToken(ph.code)).filter(Boolean)),
+    [bundle]
+  );
+
+  const allTasksDefaultedToFirstPhase = useMemo(() => {
+    if (!bundle || bundle.phases.length <= 1 || bundle.tasks.length === 0) return false;
+    const firstNorm = normalizePhaseToken(bundle.phases[0].code);
+    const firstShort = extractShortPhaseToken(bundle.phases[0].code);
+    const allSame = bundle.tasks.every((t) => {
+      const n = normalizePhaseToken(t.phaseCode || '');
+      return !n || n === firstNorm;
+    });
+    if (!allSame) return false;
+    return bundle.tasks.some((t) =>
+      extractTaskPhaseCandidates(t.code).some((c) => c !== firstShort && knownPhaseShortTokens.has(c))
+    );
+  }, [bundle, knownPhaseShortTokens]);
+
+  const allAssignmentsDefaultedToFirstPhase = useMemo(() => {
+    if (!bundle || bundle.phases.length <= 1 || bundle.assignments.length === 0) return false;
+    const firstNorm = normalizePhaseToken(bundle.phases[0].code);
+    const firstShort = extractShortPhaseToken(bundle.phases[0].code);
+    const allSame = bundle.assignments.every((a) => {
+      const n = normalizePhaseToken(a.phaseCode || '');
+      return !n || n === firstNorm;
+    });
+    if (!allSame) return false;
+    return bundle.assignments.some((a) =>
+      extractTaskPhaseCandidates(a.taskCode).some((c) => c !== firstShort && knownPhaseShortTokens.has(c))
+    );
+  }, [bundle, knownPhaseShortTokens]);
+
+  const matchesPhaseSelection = (
+    itemPhaseCode: string,
+    itemTaskCode: string,
+    selectedPhaseCode: string,
+    forceCodeInference = false
+  ): boolean => {
+    if (selectedPhaseCode === 'ALL') return true;
+    const selectedNorm = normalizePhaseToken(selectedPhaseCode);
+    const selectedShort = extractShortPhaseToken(selectedPhaseCode);
+    const selectedPhaseObj = bundle?.phases.find((ph) => normalizePhaseToken(ph.code) === selectedNorm);
+
+    const taskCandidates = extractTaskPhaseCandidates(itemTaskCode);
+    const matchedKnownToken = taskCandidates.find((c) => knownPhaseShortTokens.has(c));
+
+    if (forceCodeInference && matchedKnownToken && selectedShort) {
+      return matchedKnownToken === selectedShort;
+    }
+
+    const itemNorm = normalizePhaseToken(itemPhaseCode || '');
+    const itemShort = extractShortPhaseToken(itemPhaseCode || '');
+
+    if (itemNorm) {
+      if (itemNorm === selectedNorm) return true;
+      if (selectedPhaseObj) {
+        const titleNorm = normalizePhaseToken(selectedPhaseObj.title || '');
+        if (titleNorm && (itemNorm === titleNorm || itemNorm === `${selectedNorm} : ${titleNorm}`)) {
+          return true;
+        }
+      }
+      if (
+        itemNorm.startsWith(`${selectedNorm} `) ||
+        itemNorm.startsWith(`${selectedNorm}:`) ||
+        itemNorm.startsWith(`${selectedNorm}-`) ||
+        selectedNorm.startsWith(`${itemNorm} `) ||
+        selectedNorm.startsWith(`${itemNorm}:`)
+      ) {
+        return true;
+      }
+      if (itemShort && selectedShort && itemShort === selectedShort) {
+        return true;
+      }
+    }
+
+    if (!itemNorm || !knownPhaseShortTokens.has(itemShort)) {
+      if (selectedShort && taskCandidates.includes(selectedShort)) return true;
+    }
+
+    return false;
+  };
+
+  const phaseFilterOptions = useMemo(() => {
+    if (!bundle) return [];
+    if (bundle.phases.length > 0) {
+      return bundle.phases.map((ph) => ({ value: ph.code, label: ph.code }));
+    }
+    const distinct = Array.from(
+      new Set([
+        ...bundle.tasks.map((t) => t.phaseCode).filter(Boolean),
+        ...bundle.assignments.map((a) => a.phaseCode).filter(Boolean),
+      ])
+    );
+    return distinct.map((code) => ({ value: code, label: code }));
+  }, [bundle]);
+
   const ganttPhasesFiltered = useMemo(() => {
     if (!bundle) return [];
-    return bundle.phases.filter((ph) => ganttPhase === 'ALL' || ph.code === ganttPhase);
+    return bundle.phases.filter(
+      (ph) => ganttPhase === 'ALL' || normalizePhaseToken(ph.code) === normalizePhaseToken(ganttPhase)
+    );
   }, [bundle, ganttPhase]);
 
   const ganttTasksFiltered = useMemo(() => {
     if (!bundle) return [];
     return bundle.tasks.filter((t) => {
-      if (ganttPhase !== 'ALL' && t.phaseCode !== ganttPhase) return false;
+      if (!matchesPhaseSelection(t.phaseCode, t.code, ganttPhase, allTasksDefaultedToFirstPhase)) return false;
       if (ganttType !== 'ALL' && t.activityType !== ganttType) return false;
       return true;
     });
-  }, [bundle, ganttPhase, ganttType]);
+  }, [bundle, ganttPhase, ganttType, allTasksDefaultedToFirstPhase, knownPhaseShortTokens]);
 
   // Arborescence (Decomposition Tree) calculations
   const treeFilteredAssignments = useMemo(() => {
     if (!bundle) return [];
     return bundle.assignments.filter((a) => {
-      if (treePhase !== 'ALL' && a.phaseCode !== treePhase) return false;
+      if (!matchesPhaseSelection(a.phaseCode, a.taskCode, treePhase, allAssignmentsDefaultedToFirstPhase)) return false;
       if (treeType !== 'ALL' && a.activityType !== treeType) return false;
       if (treeTask !== 'ALL' && a.taskCode !== treeTask) return false;
       if (treeStatus !== 'ALL' && a.status !== treeStatus) return false;
       return true;
     });
-  }, [bundle, treePhase, treeType, treeTask, treeStatus]);
+  }, [bundle, treePhase, treeType, treeTask, treeStatus, allAssignmentsDefaultedToFirstPhase, knownPhaseShortTokens]);
 
   const treeByExpert = useMemo(() => {
     const map = new Map<string, { expertName: string; position: string; count: number }>();
@@ -784,9 +910,9 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                 className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
               >
                 <option value="ALL">Tout</option>
-                {bundle.phases.map((ph) => (
-                  <option key={ph.code} value={ph.code}>
-                    {ph.code}
+                {phaseFilterOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
                   </option>
                 ))}
               </select>
@@ -961,9 +1087,9 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                 className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
               >
                 <option value="ALL">Tout</option>
-                {bundle.phases.map((ph) => (
-                  <option key={ph.code} value={ph.code}>
-                    {ph.code}
+                {phaseFilterOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
                   </option>
                 ))}
               </select>
@@ -1140,7 +1266,12 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                       {treePhasesForExpert.map((ph) => {
                         const maxC = Math.max(...treePhasesForExpert.map((x) => x.count), 1);
                         const active = activeTreePhase === ph.phaseCode;
-                        const phMeta = bundle.phases.find((item) => item.code === ph.phaseCode);
+                        const phMeta = bundle.phases.find(
+                          (item) =>
+                            item.code === ph.phaseCode ||
+                            normalizePhaseToken(item.code) === normalizePhaseToken(ph.phaseCode) ||
+                            extractShortPhaseToken(item.code) === extractShortPhaseToken(ph.phaseCode)
+                        );
                         return (
                           <button
                             key={ph.phaseCode}

@@ -166,7 +166,8 @@ export async function ensureUserProfile(firebaseUser: User): Promise<AuthUser> {
   const uid = firebaseUser.uid;
   const userPath = `users/${uid}`;
   const defaultDisplay = sanitizeDisplayName(firebaseUser.displayName);
-  const isBootstrappedAdmin = firebaseUser.email?.toLowerCase() === ADMIN_EMAIL;
+  const isBootstrappedAdmin =
+    firebaseUser.email?.toLowerCase() === ADMIN_EMAIL && firebaseUser.emailVerified === true;
 
   try {
     const snap = await getDoc(doc(db, 'users', uid));
