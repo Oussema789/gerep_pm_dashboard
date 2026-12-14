@@ -174,6 +174,15 @@ export default function App() {
 
   const handleDeleteProject = async (projectId: string) => {
     await deleteProject(projectId);
+    if (selectedProjectId === projectId) {
+      setSelectedProjectId(null);
+    }
+    if (editingProjectId === projectId) {
+      setEditingProjectId(null);
+    }
+    if (activeSection === 'project-details' || activeSection === 'add-project') {
+      setActiveSection('overview');
+    }
     await refreshPortfolio();
   };
 
@@ -271,6 +280,7 @@ export default function App() {
               loading={loadingData}
               onOpenProject={handleOpenProject}
               onEditProject={handleEditProject}
+              onDeleteProject={handleDeleteProject}
               onAddNewProject={() => handleSelectSection('add-project')}
               onOpenExcelModal={() => setExcelModalOpen(true)}
             />
@@ -294,6 +304,7 @@ export default function App() {
               onSelectProject={(id) => setSelectedProjectId(id)}
               onBackToOverview={() => setActiveSection('overview')}
               onEditProject={handleEditProject}
+              onDeleteProject={handleDeleteProject}
               onAddNewProject={() => handleSelectSection('add-project')}
               onOpenExcelModal={() => setExcelModalOpen(true)}
               onProjectUpdated={refreshPortfolio}
@@ -308,6 +319,7 @@ export default function App() {
                 setActiveSection('all-projects');
               }}
               onSavedProject={handleSavedProject}
+              onDeleteProject={handleDeleteProject}
             />
           )}
 

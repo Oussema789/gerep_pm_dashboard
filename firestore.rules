@@ -277,6 +277,13 @@ service cloud.firestore {
         && (parentProject(projectId).data.status != 'Achevé' || isAdmin());
     }
 
+    function canDeleteChild(projectId) {
+      return isAuthenticated()
+        && isValidId(projectId)
+        && exists(/databases/$(database)/documents/projects/$(projectId))
+        && canAccessProjectData(parentProject(projectId).data);
+    }
+
     function canReadChild(projectId) {
       return isAuthenticated()
         && isValidId(projectId)
@@ -373,14 +380,14 @@ service cloud.firestore {
         );
       allow delete: if isAuthenticated()
         && isValidId(projectId)
-        && (existing().ownerId == request.auth.uid || isAdmin());
+        && canAccessProjectData(existing());
 
       match /phases/{phaseId} {
         allow get, list: if canReadChild(projectId);
         allow create: if canCreateChild(projectId) && isValidId(phaseId) && isValidPhase(incoming());
         allow update: if canModifyChild(projectId) && isValidId(phaseId) && isValidPhase(incoming())
           && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'code', 'title', 'startDate', 'endDate', 'durationDays', 'progress', 'delayDays', 'status']));
-        allow delete: if canModifyChild(projectId) && isValidId(phaseId);
+        allow delete: if canDeleteChild(projectId) && isValidId(phaseId);
       }
 
       match /tasks/{taskId} {
@@ -388,7 +395,7 @@ service cloud.firestore {
         allow create: if canCreateChild(projectId) && isValidId(taskId) && isValidTask(incoming());
         allow update: if canModifyChild(projectId) && isValidId(taskId) && isValidTask(incoming())
           && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'phaseCode', 'code', 'description', 'activityType', 'owner', 'startDate', 'endDate', 'durationDays', 'dependencies', 'deliverables', 'status', 'progress']));
-        allow delete: if canModifyChild(projectId) && isValidId(taskId);
+        allow delete: if canDeleteChild(projectId) && isValidId(taskId);
       }
 
       match /experts/{expertId} {
@@ -396,7 +403,7 @@ service cloud.firestore {
         allow create: if canCreateChild(projectId) && isValidId(expertId) && isValidExpert(incoming());
         allow update: if canModifyChild(projectId) && isValidId(expertId) && isValidExpert(incoming())
           && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'name', 'role', 'positionCode', 'dailyRate', 'monthlyRate', 'plannedDays', 'actualDays', 'expertMonths']));
-        allow delete: if canModifyChild(projectId) && isValidId(expertId);
+        allow delete: if canDeleteChild(projectId) && isValidId(expertId);
       }
 
       match /assignments/{assignmentId} {
@@ -404,7 +411,7 @@ service cloud.firestore {
         allow create: if canCreateChild(projectId) && isValidId(assignmentId) && isValidAssignment(incoming());
         allow update: if canModifyChild(projectId) && isValidId(assignmentId) && isValidAssignment(incoming())
           && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'expertName', 'positionCode', 'phaseCode', 'taskCode', 'taskLabel', 'activityType', 'status', 'interventionDays', 'workloadPct']));
-        allow delete: if canModifyChild(projectId) && isValidId(assignmentId);
+        allow delete: if canDeleteChild(projectId) && isValidId(assignmentId);
       }
 
       match /hrEntries/{hrEntryId} {
@@ -412,7 +419,7 @@ service cloud.firestore {
         allow create: if canCreateChild(projectId) && isValidId(hrEntryId) && isValidHrEntry(incoming());
         allow update: if canModifyChild(projectId) && isValidId(hrEntryId) && isValidHrEntry(incoming())
           && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'expertName', 'role', 'month', 'taskCode', 'taskTitle', 'expertMonths', 'monthlyRate', 'remunerationHt', 'budgetHt', 'plannedHours', 'actualHours', 'cost']));
-        allow delete: if canModifyChild(projectId) && isValidId(hrEntryId);
+        allow delete: if canDeleteChild(projectId) && isValidId(hrEntryId);
       }
 
       match /hrControls/{hrControlId} {
@@ -420,7 +427,7 @@ service cloud.firestore {
         allow create: if canCreateChild(projectId) && isValidId(hrControlId) && isValidHrControl(incoming());
         allow update: if canModifyChild(projectId) && isValidId(hrControlId) && isValidHrControl(incoming())
           && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'period', 'expertName', 'role', 'budgetedDays', 'consumedDays', 'remainingDays', 'variancePct', 'alertLevel']));
-        allow delete: if canModifyChild(projectId) && isValidId(hrControlId);
+        allow delete: if canDeleteChild(projectId) && isValidId(hrControlId);
       }
 
       match /pbixReports/{reportId} {
@@ -428,7 +435,7 @@ service cloud.firestore {
         allow create: if canCreateChild(projectId) && isValidId(reportId) && isValidPbixReport(incoming());
         allow update: if canModifyChild(projectId) && isValidId(reportId) && isValidPbixReport(incoming())
           && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['fileName', 'fileSizeBytes', 'uploadedAt', 'embedMode', 'workspaceId', 'reportId', 'datasetId', 'embedUrl', 'pages', 'tables', 'notes']));
-        allow delete: if canModifyChild(projectId) && isValidId(reportId);
+        allow delete: if canDeleteChild(projectId) && isValidId(reportId);
       }
     }
   }

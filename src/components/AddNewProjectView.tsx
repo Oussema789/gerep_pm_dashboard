@@ -34,11 +34,13 @@ import {
   type ExcelParseResponse,
 } from '../services/api.ts';
 import { formatUiError } from '../services/firestoreErrors.ts';
+import { DeleteProjectModal } from './DeleteProjectModal.tsx';
 
 interface AddNewProjectViewProps {
   editingProjectId: string | null;
   onCancelEdit: () => void;
   onSavedProject: (projectId: string) => Promise<void>;
+  onDeleteProject?: (projectId: string) => Promise<void>;
 }
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -47,12 +49,14 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
   editingProjectId,
   onCancelEdit,
   onSavedProject,
+  onDeleteProject,
 }) => {
   const [mode, setMode] = useState<'excel' | 'form'>(editingProjectId ? 'form' : 'excel');
   const [loadingInit, setLoadingInit] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
 
   // General Info
   const [projectCode, setProjectCode] = useState('');
@@ -413,14 +417,26 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
 
         <div className="flex items-center gap-2 self-start">
           {editingProjectId && (
-            <button
-              type="button"
-              onClick={() => void exportProjectExcel(editingProjectId, projectCode || 'projet')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#004890] bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Exporter Excel</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => void exportProjectExcel(editingProjectId, projectCode || 'projet')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#004890] bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Exporter Excel</span>
+              </button>
+              {onDeleteProject && (
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Supprimer</span>
+                </button>
+              )}
+            </>
           )}
           {!editingProjectId && (
             <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
@@ -1716,6 +1732,23 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
             </button>
           </div>
         </form>
+      )}
+
+      {editingProjectId && onDeleteProject && (
+        <DeleteProjectModal
+          project={
+            deleteModalOpen
+              ? {
+                  id: editingProjectId,
+                  projectCode: projectCode || editingProjectId,
+                  title: title || 'Projet',
+                  client: client || '-',
+                }
+              : null
+          }
+          onClose={() => setDeleteModalOpen(false)}
+          onConfirmDelete={onDeleteProject}
+        />
       )}
     </div>
   );

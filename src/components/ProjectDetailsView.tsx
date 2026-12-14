@@ -6,6 +6,7 @@ import {
   FolderPlus,
   Link2,
   Pencil,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import type { Project, ProjectBundle } from '../types/project.ts';
@@ -21,6 +22,7 @@ import {
   formatDateFr,
 } from '../utils/formatters.ts';
 import { GerepLogo } from './GerepLogo.tsx';
+import { DeleteProjectModal } from './DeleteProjectModal.tsx';
 
 interface ProjectDetailsViewProps {
   projects: Project[];
@@ -28,6 +30,7 @@ interface ProjectDetailsViewProps {
   onSelectProject: (projectId: string) => void;
   onBackToOverview: () => void;
   onEditProject: (projectId: string) => void;
+  onDeleteProject: (projectId: string) => Promise<void>;
   onAddNewProject: () => void;
   onOpenExcelModal: () => void;
   onProjectUpdated: () => Promise<void>;
@@ -43,6 +46,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
   onSelectProject,
   onBackToOverview,
   onEditProject,
+  onDeleteProject,
   onAddNewProject,
   onOpenExcelModal,
   onProjectUpdated,
@@ -73,6 +77,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
   const [uploadingPbix, setUploadingPbix] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
 
   const activeId = selectedProjectId ?? projects[0]?.id ?? null;
 
@@ -479,8 +484,23 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
           >
             <span>{uploadingPbix ? 'Import...' : 'Associer .pbix'}</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setDeleteModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Supprimer</span>
+          </button>
         </div>
       </div>
+
+      <DeleteProjectModal
+        project={deleteModalOpen ? p : null}
+        onClose={() => setDeleteModalOpen(false)}
+        onConfirmDelete={onDeleteProject}
+      />
 
       {error && (
         <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">

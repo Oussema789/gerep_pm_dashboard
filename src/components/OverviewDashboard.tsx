@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, FilterX, FolderPlus, Pencil } from 'lucide-react';
+import { Download, FileSpreadsheet, FilterX, FolderPlus, Pencil, Trash2 } from 'lucide-react';
 import type { PortfolioSummary, Project, ProjectOverviewMeta } from '../types/project.ts';
 import { downloadExcelTemplate } from '../services/api.ts';
 import { formatCompactK, formatCurrency } from '../utils/formatters.ts';
 import { GerepLogo } from './GerepLogo.tsx';
+import { DeleteProjectModal } from './DeleteProjectModal.tsx';
 
 interface OverviewDashboardProps {
   projects: Project[];
@@ -12,6 +13,7 @@ interface OverviewDashboardProps {
   loading: boolean;
   onOpenProject: (projectId: string) => void;
   onEditProject: (projectId: string) => void;
+  onDeleteProject: (projectId: string) => Promise<void>;
   onAddNewProject: () => void;
   onOpenExcelModal: () => void;
 }
@@ -22,6 +24,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   loading,
   onOpenProject,
   onEditProject,
+  onDeleteProject,
   onAddNewProject,
   onOpenExcelModal,
 }) => {
@@ -30,6 +33,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
   const [selectedClient, setSelectedClient] = useState('ALL');
   const [selectedProjectCode, setSelectedProjectCode] = useState('ALL');
   const [selectedYear, setSelectedYear] = useState('ALL');
+  const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
 
   const metaMap = useMemo(() => {
     const map = new Map<string, ProjectOverviewMeta>();
@@ -362,7 +366,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                     <th className="px-3 py-3 text-right font-bold whitespace-nowrap">Montant Contractuel Total</th>
                     <th className="px-3 py-3 text-right font-bold whitespace-nowrap">Montant Facturé Total</th>
                     <th className="px-3 py-3 text-right font-bold whitespace-nowrap">Montant restant</th>
-                    <th className="px-2 py-3 text-right font-bold whitespace-nowrap">Modifier</th>
+                    <th className="px-2 py-3 text-right font-bold whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -398,16 +402,27 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
                           {remaining > 0 ? formatCurrency(remaining, p.currency) : p.currency}
                         </td>
-                        <td className="px-2 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() => onEditProject(p.id)}
-                            title={`Modifier les données de ${p.projectCode}`}
-                            aria-label={`Modifier ${p.projectCode}`}
-                            className="p-1.5 text-slate-500 hover:text-[#004890] hover:bg-blue-50 rounded cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
+                        <td className="px-2 py-2.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onEditProject(p.id)}
+                              title={`Modifier les données de ${p.projectCode}`}
+                              aria-label={`Modifier ${p.projectCode}`}
+                              className="p-1.5 text-slate-500 hover:text-[#004890] hover:bg-blue-50 rounded cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setProjectToDelete(p)}
+                              title={`Supprimer le projet ${p.projectCode}`}
+                              aria-label={`Supprimer ${p.projectCode}`}
+                              className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -444,6 +459,12 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
           </section>
         </div>
       </div>
+
+      <DeleteProjectModal
+        project={projectToDelete}
+        onClose={() => setProjectToDelete(null)}
+        onConfirmDelete={onDeleteProject}
+      />
     </div>
   );
 };
