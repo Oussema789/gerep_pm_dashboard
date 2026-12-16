@@ -104,7 +104,7 @@ service cloud.firestore {
           'signatureDate', 'startDate', 'endDate', 'contractDurationDays',
           'durationMonths', 'contractAmount', 'billedAmount', 'progress',
           'status', 'sector', 'currency', 'currentPhaseNumber',
-          'currentPhaseStatus', 'sourceType', 'phasesCount', 'expertNames',
+          'currentPhaseStatus', 'penaltyAmount', 'sourceType', 'phasesCount', 'expertNames',
           'visibility', 'ownerId', 'createdAt', 'updatedAt'
         ])
         && isStr(data.projectCode, 1, 64)
@@ -125,6 +125,7 @@ service cloud.firestore {
         && isStr(data.currency, 1, 16)
         && isNonNegNum(data.currentPhaseNumber)
         && isStr(data.currentPhaseStatus, 0, 200)
+        && (!('penaltyAmount' in data) || isNonNegNum(data.penaltyAmount))
         && data.sourceType is string && data.sourceType.size() <= 16
         && data.sourceType in ['seed', 'excel', 'manual']
         && isNonNegNum(data.phasesCount)
@@ -138,7 +139,7 @@ service cloud.firestore {
 
     function isValidPhase(data) {
       return data.keys().hasAll(['orderIndex', 'code', 'title', 'startDate', 'endDate', 'durationDays', 'progress', 'delayDays', 'status'])
-        && data.keys().hasOnly(['orderIndex', 'code', 'title', 'startDate', 'endDate', 'durationDays', 'progress', 'delayDays', 'status'])
+        && data.keys().hasOnly(['orderIndex', 'code', 'title', 'startDate', 'endDate', 'durationDays', 'progress', 'delayDays', 'grossPenaltyPct', 'penaltyCapExceeded', 'penaltyAmount', 'status'])
         && isNonNegNum(data.orderIndex)
         && isStr(data.code, 1, 64)
         && isStr(data.title, 0, 400)
@@ -147,6 +148,9 @@ service cloud.firestore {
         && isNonNegNum(data.durationDays)
         && isNonNegNum(data.progress) && data.progress <= 100
         && isNonNegNum(data.delayDays)
+        && (!('grossPenaltyPct' in data) || (isNonNegNum(data.grossPenaltyPct) && data.grossPenaltyPct <= 100))
+        && (!('penaltyCapExceeded' in data) || isStr(data.penaltyCapExceeded, 0, 64))
+        && (!('penaltyAmount' in data) || isNonNegNum(data.penaltyAmount))
         && isValidTaskStatus(data.status);
     }
 
@@ -228,6 +232,17 @@ service cloud.firestore {
         && (data.variancePct is int || data.variancePct is float)
         && data.alertLevel is string && data.alertLevel.size() <= 32
         && data.alertLevel in ['Normal', 'Vigilance', 'Dépassement'];
+    }
+
+    function isValidQuote(data) {
+      return data.keys().hasAll(['orderIndex', 'laboratory', 'amountHt', 'validUntilDate', 'validityDays', 'status'])
+        && data.keys().hasOnly(['orderIndex', 'laboratory', 'amountHt', 'validUntilDate', 'validityDays', 'status'])
+        && isNonNegNum(data.orderIndex)
+        && isStr(data.laboratory, 1, 200)
+        && isNonNegNum(data.amountHt)
+        && isStr(data.validUntilDate, 0, 32)
+        && (data.validityDays is int || data.validityDays is float)
+        && isStr(data.status, 0, 32);
     }
 
     function isValidPbixReport(data) {
@@ -371,7 +386,7 @@ service cloud.firestore {
               'signatureDate', 'startDate', 'endDate', 'contractDurationDays',
               'durationMonths', 'contractAmount', 'billedAmount', 'progress',
               'status', 'sector', 'currency', 'currentPhaseNumber',
-              'currentPhaseStatus', 'sourceType', 'phasesCount', 'expertNames',
+              'currentPhaseStatus', 'penaltyAmount', 'sourceType', 'phasesCount', 'expertNames',
               'visibility', 'updatedAt'
             ])
           )
@@ -384,7 +399,7 @@ service cloud.firestore {
         allow get, list: if canReadChild(projectId);
         allow create: if canCreateChild(projectId) && isValidId(phaseId) && isValidPhase(incoming());
         allow update: if canModifyChild(projectId) && isValidId(phaseId) && isValidPhase(incoming())
-          && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'code', 'title', 'startDate', 'endDate', 'durationDays', 'progress', 'delayDays', 'status']));
+          && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'code', 'title', 'startDate', 'endDate', 'durationDays', 'progress', 'delayDays', 'grossPenaltyPct', 'penaltyCapExceeded', 'penaltyAmount', 'status']));
         allow delete: if canDeleteChild(projectId) && isValidId(phaseId);
       }
 
@@ -426,6 +441,14 @@ service cloud.firestore {
         allow update: if canModifyChild(projectId) && isValidId(hrControlId) && isValidHrControl(incoming())
           && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'period', 'expertName', 'role', 'budgetedDays', 'consumedDays', 'remainingDays', 'variancePct', 'alertLevel']));
         allow delete: if canDeleteChild(projectId) && isValidId(hrControlId);
+      }
+
+      match /quotes/{quoteId} {
+        allow get, list: if canReadChild(projectId);
+        allow create: if canCreateChild(projectId) && isValidId(quoteId) && isValidQuote(incoming());
+        allow update: if canModifyChild(projectId) && isValidId(quoteId) && isValidQuote(incoming())
+          && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['orderIndex', 'laboratory', 'amountHt', 'validUntilDate', 'validityDays', 'status']));
+        allow delete: if canDeleteChild(projectId) && isValidId(quoteId);
       }
 
       match /pbixReports/{reportId} {

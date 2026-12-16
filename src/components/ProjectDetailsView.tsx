@@ -9,7 +9,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { Project, ProjectBundle } from '../types/project.ts';
+import type { Project, ProjectBundle, Task } from '../types/project.ts';
 import {
   exportProjectExcel,
   fetchProjectBundle,
@@ -36,7 +36,7 @@ interface ProjectDetailsViewProps {
   onProjectUpdated: () => Promise<void>;
 }
 
-type ProjectDashboardPage = 'sommaire' | 'gantt' | 'arborescence' | 'rh';
+type ProjectDashboardPage = 'sommaire' | 'gantt' | 'arborescence' | 'rh' | 'finance';
 
 const CHART_COLORS = ['#004890', '#6BB832', '#0A5C2B', '#0EA5E9', '#EA580C'];
 
@@ -173,9 +173,21 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
     }
   };
 
+  const nowDate = new Date();
+  const todayUtcMs = Date.UTC(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+  const todayFrLabel = `${String(nowDate.getDate()).padStart(2, '0')}/${String(nowDate.getMonth() + 1).padStart(2, '0')}/${nowDate.getFullYear()}`;
+
   // Gantt calculations
   const ganttTimeline = useMemo(() => {
-    if (!bundle) return { minMs: Date.now(), maxMs: Date.now() + 86400000, years: [2026] };
+    if (!bundle) {
+      return {
+        minMs: todayUtcMs,
+        maxMs: todayUtcMs + 86400000,
+        ticks: [] as Array<{ key: string; label: string; widthPct: number }>,
+        todayPct: 50,
+        isTodayInRange: false,
+      };
+    }
     const dates: number[] = [];
     for (const ph of bundle.phases) {
       if (ph.startDate) dates.push(Date.parse(ph.startDate));
@@ -189,19 +201,71 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
     if (bundle.project.endDate) dates.push(Date.parse(bundle.project.endDate));
 
     const validDates = dates.filter((d) => Number.isFinite(d));
-    const minDate = validDates.length ? new Date(Math.min(...validDates)) : new Date('2026-01-01');
-    const maxDate = validDates.length ? new Date(Math.max(...validDates)) : new Date('2027-12-31');
+    let rawMinMs = validDates.length ? Math.min(...validDates) : Date.UTC(2026, 0, 1);
+    let rawMaxMs = validDates.length ? Math.max(...validDates) : Date.UTC(2027, 11, 31);
 
-    const startYear = minDate.getUTCFullYear();
-    const endYear = Math.max(startYear + 1, maxDate.getUTCFullYear());
-    const minMs = Date.UTC(startYear, 0, 1);
-    const maxMs = Date.UTC(endYear + 1, 0, 1);
+    const ninetyDaysMs = 90 * 86400000;
+    if (todayUtcMs >= rawMinMs - ninetyDaysMs && todayUtcMs <= rawMaxMs + ninetyDaysMs) {
+      rawMinMs = Math.min(rawMinMs, todayUtcMs);
+      rawMaxMs = Math.max(rawMaxMs, todayUtcMs);
+    }
 
-    const years: number[] = [];
-    for (let y = startYear; y <= endYear; y++) years.push(y);
+    const minD = new Date(rawMinMs);
+    const maxD = new Date(rawMaxMs);
+    const monthsSpan =
+      (maxD.getUTCFullYear() - minD.getUTCFullYear()) * 12 + (maxD.getUTCMonth() - minD.getUTCMonth()) + 1;
 
-    return { minMs, maxMs, years };
-  }, [bundle]);
+    let minMs: number;
+    let maxMs: number;
+    const ticks: Array<{ key: string; label: string; widthPct: number }> = [];
+
+    if (monthsSpan <= 26) {
+      minMs = Date.UTC(minD.getUTCFullYear(), minD.getUTCMonth(), 1);
+      maxMs = Date.UTC(maxD.getUTCFullYear(), maxD.getUTCMonth() + 1, 1);
+      const total = Math.max(maxMs - minMs, 1);
+      const monthFmt = new Intl.DateTimeFormat('fr-FR', { month: 'short', timeZone: 'UTC' });
+
+      let curY = minD.getUTCFullYear();
+      let curM = minD.getUTCMonth();
+      while (Date.UTC(curY, curM, 1) < maxMs) {
+        const tickStart = Date.UTC(curY, curM, 1);
+        const tickEnd = Date.UTC(curY, curM + 1, 1);
+        const mLabel = monthFmt.format(new Date(tickStart));
+        const showYear = curM === 0 || ticks.length === 0;
+        ticks.push({
+          key: `${curY}-${curM}`,
+          label: showYear && monthsSpan > 12 ? `${mLabel} ${curY}` : mLabel,
+          widthPct: ((tickEnd - tickStart) / total) * 100,
+        });
+        curM += 1;
+        if (curM > 11) {
+          curM = 0;
+          curY += 1;
+        }
+      }
+    } else {
+      const startYear = minD.getUTCFullYear();
+      const endYear = Math.max(startYear + 1, maxD.getUTCFullYear());
+      minMs = Date.UTC(startYear, 0, 1);
+      maxMs = Date.UTC(endYear + 1, 0, 1);
+      const total = Math.max(maxMs - minMs, 1);
+      for (let y = startYear; y <= endYear; y++) {
+        const tickStart = Date.UTC(y, 0, 1);
+        const tickEnd = Date.UTC(y + 1, 0, 1);
+        ticks.push({
+          key: String(y),
+          label: String(y),
+          widthPct: ((tickEnd - tickStart) / total) * 100,
+        });
+      }
+    }
+
+    const total = Math.max(maxMs - minMs, 1);
+    const isTodayInRange = todayUtcMs >= minMs && todayUtcMs <= maxMs;
+    const todayPct = Math.max(0, Math.min(100, ((todayUtcMs - minMs) / total) * 100));
+
+    return { minMs, maxMs, ticks, todayPct, isTodayInRange };
+  }, [bundle, todayUtcMs]);
 
   const knownPhaseShortTokens = useMemo(
     () => new Set((bundle?.phases || []).map((ph) => extractShortPhaseToken(ph.code)).filter(Boolean)),
@@ -520,8 +584,73 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
 
   const p = bundle.project;
   const remainingAmount = Math.max(p.contractAmount - p.billedAmount, 0);
-  const remainingPct = p.contractAmount > 0 ? Math.round((remainingAmount / p.contractAmount) * 100) : 0;
-  const delayedActivitiesCount = bundle.tasks.filter((t) => t.status === 'En retard').length;
+
+  const phasesWithPenalty = bundle.phases.map((ph) => {
+    const grossPct =
+      typeof ph.grossPenaltyPct === 'number' && Number.isFinite(ph.grossPenaltyPct)
+        ? ph.grossPenaltyPct
+        : ph.delayDays > 0
+          ? Math.min(10, Math.round(ph.delayDays * 0.2 * 10) / 10)
+          : 0;
+    const isExceeded = ph.penaltyCapExceeded
+      ? !/non/i.test(ph.penaltyCapExceeded)
+      : grossPct > 5;
+    const capLabel = ph.penaltyCapExceeded || (isExceeded ? 'Dépassée' : 'Non dépassée');
+    return {
+      ...ph,
+      grossPct,
+      isExceeded,
+      capLabel,
+    };
+  });
+
+  const quotesComputed = (bundle.quotes ?? []).map((q) => {
+    let validityDays = typeof q.validityDays === 'number' && Number.isFinite(q.validityDays) ? Math.round(q.validityDays) : 0;
+    if (q.validUntilDate && /^\d{4}-\d{2}-\d{2}/.test(q.validUntilDate)) {
+      const validMs = Date.parse(`${q.validUntilDate.slice(0, 10)}T00:00:00Z`);
+      if (Number.isFinite(validMs)) {
+        validityDays = Math.round((validMs - todayUtcMs) / 86400000);
+      }
+    }
+    const isExpired =
+      q.validUntilDate || typeof q.validityDays === 'number'
+        ? validityDays < 0
+        : /expir/i.test(String(q.status || ''));
+    return {
+      ...q,
+      validityDays,
+      isExpired,
+      computedStatus: isExpired ? 'Expirée' : 'Valide',
+    };
+  });
+
+  const totalQuotesHt = quotesComputed.reduce((sum, q) => sum + (q.amountHt || 0), 0);
+  const explicitPhasePenalties = phasesWithPenalty.reduce((sum, ph) => sum + (ph.penaltyAmount ?? 0), 0);
+  const maxPhaseGrossPct = phasesWithPenalty.reduce((max, ph) => Math.max(max, ph.grossPct), 0);
+  const computedPenaltyFallback =
+    maxPhaseGrossPct > 0 && p.contractAmount > 0
+      ? Math.round(p.contractAmount * (Math.min(maxPhaseGrossPct, 5) / 100))
+      : 0;
+  const totalPenaltyHt =
+    p.penaltyAmount && p.penaltyAmount > 0
+      ? p.penaltyAmount
+      : explicitPhasePenalties > 0
+        ? explicitPhasePenalties
+        : computedPenaltyFallback;
+
+  const netRemainingContractHt = Math.max(0, p.contractAmount - p.billedAmount - totalQuotesHt - totalPenaltyHt);
+  const remainingPct =
+    p.contractAmount > 0 ? Math.round((netRemainingContractHt / p.contractAmount) * 100) : 0;
+  const hasExpiredQuotes = quotesComputed.some((q) => q.isExpired);
+
+  const isTaskDelayed = (t: Task): boolean => {
+    if (t.status === 'En retard' || t.status === 'Bloqué') return true;
+    if (t.status === 'Terminé' || t.progress >= 100) return false;
+    const endMs = Date.parse(t.endDate);
+    return Number.isFinite(endMs) && endMs < todayUtcMs;
+  };
+
+  const delayedActivitiesCount = ganttTasksFiltered.filter(isTaskDelayed).length;
   const milestoneCount = bundle.assignments.filter((a) => a.activityType === 'Jalon').length ||
     bundle.tasks.filter((t) => t.activityType === 'Jalon').length;
   const assignedTasksCount = new Set(bundle.assignments.map((a) => a.taskCode)).size || bundle.tasks.length;
@@ -531,7 +660,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
     const startMs = Date.parse(sDate) || ganttTimeline.minMs;
     const endMs = Math.max(Date.parse(eDate) || startMs + 86400000, startMs + 86400000);
     const total = Math.max(ganttTimeline.maxMs - ganttTimeline.minMs, 1);
-    const leftPct = Math.max(0, Math.min(98, ((startMs - ganttTimeline.minMs) / total) * 100));
+    const leftPct = Math.max(0, Math.min(98.5, ((startMs - ganttTimeline.minMs) / total) * 100));
     const widthPct = Math.max(1.2, Math.min(100 - leftPct, ((endMs - startMs) / total) * 100));
     return { left: `${leftPct}%`, width: `${widthPct}%` };
   };
@@ -685,6 +814,15 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
               Ressources humaines →
             </button>
           )}
+          {page !== 'finance' && (
+            <button
+              type="button"
+              onClick={() => setPage('finance')}
+              className="px-3.5 py-2 bg-[#004890] hover:bg-[#00346A] text-white text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Analyse financière →
+            </button>
+          )}
         </div>
       </div>
 
@@ -743,7 +881,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
             <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
               <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
                 <div className="text-xs font-bold italic text-[#0A5C2B] pb-2 border-b border-slate-100">
-                  Montant contractuel
+                  Montant contractuel HT
                 </div>
                 <div className="mt-3 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
                   {formatCompactK(p.contractAmount)}
@@ -752,7 +890,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
 
               <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
                 <div className="text-xs font-bold italic text-[#0A5C2B] pb-2 border-b border-slate-100">
-                  Durée (mois)
+                  Durée du projet (mois)
                 </div>
                 <div className="mt-3 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
                   {p.durationMonths}
@@ -793,7 +931,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                       <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Nombre de phases</th>
                       <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Phase en cours</th>
                       <th className="px-3 py-2.5 text-left font-bold whitespace-nowrap">Statut phase courante</th>
-                      <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Montant contractuel total</th>
+                      <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Montant contractuel total HT</th>
                       <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Montant facturé total</th>
                       <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Reste à facturer</th>
                     </tr>
@@ -853,13 +991,19 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                       <th className="px-3 py-2.5 text-left font-bold whitespace-nowrap">Fin</th>
                       <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Avancement</th>
                       <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Retard phase (j)</th>
+                      <th className="px-3 py-2.5 text-left font-bold min-w-[155px]">
+                        Dépassement plafond pénalité (5 % par phase)
+                      </th>
+                      <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Pénalité brute (%)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {bundle.phases.map((ph, idx) => (
+                    {phasesWithPenalty.map((ph, idx) => (
                       <tr key={idx} className="hover:bg-slate-50">
                         <td className="px-3 py-2 text-slate-800 font-medium">
-                          {ph.code} : {ph.title}
+                          {/^phase\b/i.test(ph.title) || ph.title.startsWith(ph.code)
+                            ? ph.title
+                            : `${ph.code} : ${ph.title}`}
                         </td>
                         <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{ph.status}</td>
                         <td className="px-3 py-2 font-mono tabular-nums text-slate-600 whitespace-nowrap">
@@ -870,7 +1014,17 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                         </td>
                         <td className="px-3 py-2 text-right font-mono tabular-nums">{ph.progress}%</td>
                         <td className="px-3 py-2 text-right font-mono tabular-nums">
-                          {ph.delayDays.toFixed(2)}
+                          {Number.isInteger(ph.delayDays) ? ph.delayDays : ph.delayDays.toFixed(2)}
+                        </td>
+                        <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{ph.capLabel}</td>
+                        <td
+                          className={`px-3 py-2 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
+                            ph.isExceeded || ph.grossPct > 5
+                              ? 'bg-red-400/80 text-slate-950'
+                              : 'bg-[#84CC16]/85 text-slate-950'
+                          }`}
+                        >
+                          {Number.isInteger(ph.grossPct) ? `${ph.grossPct} %` : `${ph.grossPct.toFixed(1)} %`}
                         </td>
                       </tr>
                     ))}
@@ -881,8 +1035,12 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                         Total
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                        {bundle.phases.reduce((s, ph) => s + ph.delayDays, 0).toFixed(2)}
+                        {(() => {
+                          const totalDelay = phasesWithPenalty.reduce((s, ph) => s + ph.delayDays, 0);
+                          return Number.isInteger(totalDelay) ? totalDelay : totalDelay.toFixed(2);
+                        })()}
                       </td>
+                      <td className="px-3 py-2.5" colSpan={2} />
                     </tr>
                   </tfoot>
                 </table>
@@ -954,54 +1112,107 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
             </div>
           </div>
 
+          {/* Gantt Legend + Current Date indicator */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2 bg-white border border-slate-200 rounded-xl text-[11px] text-slate-600">
+            <div className="flex flex-wrap items-center gap-4">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-2.5 rounded-xs bg-[#6BB832] inline-block" />
+                <span>À temps / Terminé</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-2.5 rounded-xs bg-red-600 inline-block" />
+                <span>Activité en retard</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-0.5 h-3.5 bg-red-600 inline-block" />
+                <span className="text-red-700 font-semibold">Temps actuel ({todayFrLabel})</span>
+              </span>
+            </div>
+            {!ganttTimeline.isTodayInRange && (
+              <span className="text-red-700 font-medium">
+                Date du jour ({todayFrLabel}) hors période affichée
+              </span>
+            )}
+          </div>
+
           {/* Gantt des phases */}
           <section className="bg-white border border-slate-200 rounded-xl p-5">
             <h3 className="text-xs font-bold text-[#0A5C2B] text-center mb-4">Gantt des phases</h3>
             <div className="overflow-x-auto">
               <div className="min-w-[760px]">
-                {/* Year Headers */}
+                {/* Timeline Headers */}
                 <div className="grid grid-cols-[290px_1fr] border-b border-slate-200 pb-2 text-xs text-slate-600">
                   <div className="font-semibold pr-3">Phase</div>
-                  <div
-                    className="grid text-center font-mono"
-                    style={{ gridTemplateColumns: `repeat(${ganttTimeline.years.length}, minmax(0, 1fr))` }}
-                  >
-                    {ganttTimeline.years.map((yr) => (
-                      <div key={yr} className="border-l border-slate-200">
-                        {yr}
+                  <div className="relative flex">
+                    {ganttTimeline.ticks.map((tk) => (
+                      <div
+                        key={tk.key}
+                        className="border-l border-slate-200 text-center font-mono text-[11px] truncate px-0.5"
+                        style={{ width: `${tk.widthPct}%` }}
+                      >
+                        {tk.label}
                       </div>
                     ))}
+                    {ganttTimeline.isTodayInRange && (
+                      <div
+                        className="absolute -top-2 -translate-x-1/2 px-1.5 py-0.5 bg-red-600 text-white text-[9px] font-semibold rounded-xs whitespace-nowrap pointer-events-none z-20"
+                        style={{ left: `${ganttTimeline.todayPct}%` }}
+                      >
+                        Aujourd&apos;hui
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {/* Phase Bars */}
-                <div className="divide-y divide-slate-100">
-                  {ganttPhasesFiltered.map((ph, idx) => {
-                    const bar = calcBarStyle(ph.startDate, ph.endDate);
-                    return (
-                      <div key={idx} className="grid grid-cols-[290px_1fr] items-center py-2 text-xs">
-                        <div className="pr-3 truncate text-slate-800" title={`${ph.code} : ${ph.title}`}>
-                          {ph.code} : {ph.title}
-                        </div>
-                        <div className="relative h-5 bg-slate-50/70">
-                          {/* Vertical year grid lines */}
-                          <div
-                            className="absolute inset-0 grid pointer-events-none"
-                            style={{ gridTemplateColumns: `repeat(${ganttTimeline.years.length}, minmax(0, 1fr))` }}
-                          >
-                            {ganttTimeline.years.map((yr) => (
-                              <div key={yr} className="border-l border-slate-200/70 h-full" />
-                            ))}
-                          </div>
-                          <div
-                            title={`${ph.code} (${formatDateFr(ph.startDate)} → ${formatDateFr(ph.endDate)}) — ${ph.progress}%`}
-                            className="absolute top-0.5 bottom-0.5 bg-[#6BB832] rounded-xs transition-all"
-                            style={bar}
-                          />
-                        </div>
+                {/* Phase Bars with continuous vertical red current-time line */}
+                <div className="relative">
+                  {ganttTimeline.isTodayInRange && (
+                    <div className="grid grid-cols-[290px_1fr] absolute inset-0 pointer-events-none z-20">
+                      <div />
+                      <div className="relative h-full">
+                        <div
+                          title={`Temps actuel : ${todayFrLabel}`}
+                          className="absolute top-0 bottom-0 w-[2px] bg-red-600"
+                          style={{ left: `${ganttTimeline.todayPct}%` }}
+                        />
                       </div>
-                    );
-                  })}
+                    </div>
+                  )}
+
+                  <div className="divide-y divide-slate-100">
+                    {ganttPhasesFiltered.map((ph, idx) => {
+                      const bar = calcBarStyle(ph.startDate, ph.endDate);
+                      const progPct = Math.max(0, Math.min(100, ph.progress));
+                      return (
+                        <div key={idx} className="grid grid-cols-[290px_1fr] items-center py-2 text-xs">
+                          <div className="pr-3 truncate text-slate-800" title={`${ph.code} : ${ph.title}`}>
+                            {ph.code} : {ph.title}
+                          </div>
+                          <div className="relative h-5 bg-slate-50/70">
+                            {/* Vertical period grid lines */}
+                            <div className="absolute inset-0 flex pointer-events-none">
+                              {ganttTimeline.ticks.map((tk) => (
+                                <div
+                                  key={tk.key}
+                                  className="border-l border-slate-200/70 h-full"
+                                  style={{ width: `${tk.widthPct}%` }}
+                                />
+                              ))}
+                            </div>
+                            <div
+                              title={`${ph.code} (${formatDateFr(ph.startDate)} → ${formatDateFr(ph.endDate)}) — ${ph.progress}%`}
+                              className="absolute top-0.5 bottom-0.5 bg-[#3E7E16] rounded-xs overflow-hidden transition-all"
+                              style={bar}
+                            >
+                              {progPct > 0 && (
+                                <div className="h-full bg-[#6BB832]" style={{ width: `${progPct}%` }} />
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
@@ -1012,56 +1223,98 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
             <h3 className="text-xs font-bold text-[#0A5C2B] text-center mb-4">
               Gantt détaillé : tâches, jalons, validations et livrables
             </h3>
-            <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
+            <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
               <div className="min-w-[760px]">
-                <div className="grid grid-cols-[290px_1fr] border-b border-slate-200 pb-2 text-xs text-slate-600 sticky top-0 bg-white z-10">
+                <div className="grid grid-cols-[290px_1fr] border-b border-slate-200 pb-2 text-xs text-slate-600 sticky top-0 bg-white z-30">
                   <div className="font-semibold pr-3">Étiquette</div>
-                  <div
-                    className="grid text-center font-mono"
-                    style={{ gridTemplateColumns: `repeat(${ganttTimeline.years.length}, minmax(0, 1fr))` }}
-                  >
-                    {ganttTimeline.years.map((yr) => (
-                      <div key={yr} className="border-l border-slate-200">
-                        {yr}
+                  <div className="relative flex">
+                    {ganttTimeline.ticks.map((tk) => (
+                      <div
+                        key={tk.key}
+                        className="border-l border-slate-200 text-center font-mono text-[11px] truncate px-0.5"
+                        style={{ width: `${tk.widthPct}%` }}
+                      >
+                        {tk.label}
                       </div>
                     ))}
+                    {ganttTimeline.isTodayInRange && (
+                      <div
+                        className="absolute -top-1 -translate-x-1/2 px-1.5 py-0.5 bg-red-600 text-white text-[9px] font-semibold rounded-xs whitespace-nowrap pointer-events-none"
+                        style={{ left: `${ganttTimeline.todayPct}%` }}
+                      >
+                        {todayFrLabel}
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="divide-y divide-slate-100">
-                  {ganttTasksFiltered.map((t, idx) => {
-                    const bar = calcBarStyle(t.startDate, t.endDate);
-                    return (
-                      <div key={idx} className="grid grid-cols-[290px_1fr] items-center py-2 text-xs">
+                <div className="relative">
+                  {ganttTimeline.isTodayInRange && (
+                    <div className="grid grid-cols-[290px_1fr] absolute inset-0 pointer-events-none z-20">
+                      <div />
+                      <div className="relative h-full">
                         <div
-                          className="pr-3 truncate text-slate-800"
-                          title={`${t.code} – ${t.description} (${t.activityType})`}
-                        >
-                          <span className="font-mono text-slate-500 mr-1">{t.code}</span>– {t.description}
-                        </div>
-                        <div className="relative h-4 bg-slate-50/70">
-                          <div
-                            className="absolute inset-0 grid pointer-events-none"
-                            style={{ gridTemplateColumns: `repeat(${ganttTimeline.years.length}, minmax(0, 1fr))` }}
-                          >
-                            {ganttTimeline.years.map((yr) => (
-                              <div key={yr} className="border-l border-slate-200/70 h-full" />
-                            ))}
-                          </div>
-                          <div
-                            title={`${t.code} [${t.activityType}] (${formatDateFr(t.startDate)} → ${formatDateFr(t.endDate)})`}
-                            className="absolute top-0.5 bottom-0.5 bg-[#6BB832] rounded-xs"
-                            style={bar}
-                          />
-                        </div>
+                          title={`Temps actuel : ${todayFrLabel}`}
+                          className="absolute top-0 bottom-0 w-[2px] bg-red-600"
+                          style={{ left: `${ganttTimeline.todayPct}%` }}
+                        />
                       </div>
-                    );
-                  })}
-                  {ganttTasksFiltered.length === 0 && (
-                    <div className="py-8 text-center text-xs text-slate-500">
-                      Aucune activité ne correspond aux filtres sélectionnés.
                     </div>
                   )}
+
+                  <div className="divide-y divide-slate-100">
+                    {ganttTasksFiltered.map((t, idx) => {
+                      const bar = calcBarStyle(t.startDate, t.endDate);
+                      const delayed = isTaskDelayed(t);
+                      const progPct = Math.max(0, Math.min(100, t.progress));
+                      return (
+                        <div key={idx} className="grid grid-cols-[290px_1fr] items-center py-2 text-xs">
+                          <div
+                            className={`pr-3 truncate ${delayed ? 'text-red-700 font-medium' : 'text-slate-800'}`}
+                            title={`${t.code} – ${t.description} (${t.activityType}) — ${t.status} (${t.progress}%)`}
+                          >
+                            {t.description.startsWith(t.code) ? (
+                              t.description
+                            ) : (
+                              <>
+                                <span className="font-mono text-slate-500 mr-1">{t.code}</span>– {t.description}
+                              </>
+                            )}
+                          </div>
+                          <div className="relative h-4 bg-slate-50/70">
+                            <div className="absolute inset-0 flex pointer-events-none">
+                              {ganttTimeline.ticks.map((tk) => (
+                                <div
+                                  key={tk.key}
+                                  className="border-l border-slate-200/70 h-full"
+                                  style={{ width: `${tk.widthPct}%` }}
+                                />
+                              ))}
+                            </div>
+                            <div
+                              title={`${t.code} [${t.activityType}] (${formatDateFr(t.startDate)} → ${formatDateFr(t.endDate)}) — ${delayed ? 'En retard' : t.status} (${t.progress}%)`}
+                              className={`absolute top-0.5 bottom-0.5 rounded-xs overflow-hidden ${
+                                delayed ? 'bg-red-600' : 'bg-[#3E7E16]'
+                              }`}
+                              style={bar}
+                            >
+                              {progPct > 0 && (
+                                <div
+                                  className={`h-full ${delayed ? 'bg-red-400' : 'bg-[#6BB832]'}`}
+                                  style={{ width: `${progPct}%` }}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {ganttTasksFiltered.length === 0 && (
+                      <div className="py-8 text-center text-xs text-slate-500">
+                        Aucune activité ne correspond aux filtres sélectionnés.
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
@@ -1619,6 +1872,216 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                       <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">100.0%</td>
                     </tr>
                   </tfoot>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* PAGE 5: ANALYSE FINANCIÈRE (Devis & Pénalités)                        */}
+      {/* ===================================================================== */}
+      {page === 'finance' && (
+        <div className="grid grid-cols-1 lg:grid-cols-[236px_1fr] gap-5 items-start">
+          {/* Left Column: Chef de projet, Année, Équipe */}
+          <aside className="space-y-3">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+              <div className="text-xs font-bold italic text-[#0A5C2B] pb-2 border-b border-slate-100">
+                Chef de projet
+              </div>
+              <div className="mt-2.5 text-sm font-medium text-slate-900">{p.projectManager}</div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+              <div className="text-xs font-bold italic text-[#0A5C2B] pb-2 border-b border-slate-100">Année</div>
+              <div className="mt-2.5 font-mono text-sm font-semibold text-slate-900 tabular-nums">{p.year}</div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="text-xs font-bold italic text-[#0A5C2B] text-center pb-2 border-b border-slate-100">
+                Équipe
+              </div>
+              <table className="w-full text-xs mt-2">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-700">
+                    <th className="py-1.5 text-left font-semibold">Expert</th>
+                    <th className="py-1.5 text-left font-semibold">Poste</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {bundle.experts.map((ex, idx) => (
+                    <tr key={idx}>
+                      <td className="py-2 pr-2 font-medium text-slate-800 align-top">{ex.name}</td>
+                      <td className="py-2 text-slate-600 align-top">{ex.role}</td>
+                    </tr>
+                  ))}
+                  {bundle.experts.length === 0 && (
+                    <tr>
+                      <td colSpan={2} className="py-4 text-center text-slate-400">
+                        Aucun expert
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </aside>
+
+          {/* Right Main Content */}
+          <div className="space-y-4 min-w-0">
+            {/* 4 KPI Cards */}
+            <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+              <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+                <div className="text-xs font-bold italic text-[#0A5C2B] pb-2 border-b border-slate-100">
+                  Montant contractuel HT
+                </div>
+                <div className="mt-3 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+                  {formatCompactK(p.contractAmount)}
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+                <div className="text-xs font-bold italic text-[#0A5C2B] pb-2 border-b border-slate-100">
+                  Durée (mois)
+                </div>
+                <div className="mt-3 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+                  {p.durationMonths}
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+                <div className="text-xs font-bold italic text-[#0A5C2B] pb-2 border-b border-slate-100">
+                  Montant net restant du contrat HT
+                </div>
+                <div className="mt-3 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+                  {formatCompactK(netRemainingContractHt)}
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+                <div className="text-xs font-bold italic text-[#0A5C2B] pb-2 border-b border-slate-100">
+                  Taux de facturation restant (dépenses comprises)
+                </div>
+                <div className="mt-3 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+                  {remainingPct}%
+                </div>
+              </div>
+            </div>
+
+            {/* Évaluation financière Table */}
+            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-100">
+                <h3 className="text-xs font-bold text-slate-900">Évaluation financière</h3>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[#0A5C2B]">
+                      <th className="px-4 py-2.5 text-center font-bold whitespace-nowrap">
+                        Montant contractuel total HT
+                      </th>
+                      <th className="px-4 py-2.5 text-center font-bold whitespace-nowrap">
+                        Montant Global des devis HT
+                      </th>
+                      <th className="px-4 py-2.5 text-center font-bold whitespace-nowrap">
+                        Montant de pénalité HT
+                      </th>
+                      <th className="px-4 py-2.5 text-center font-bold whitespace-nowrap">
+                        Montant net restant du contrat HT
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className="px-4 py-3 text-center font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                        {formatCurrency(p.contractAmount, p.currency)}
+                      </td>
+                      <td className="px-4 py-3 text-center font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                        {formatCurrency(totalQuotesHt, p.currency)}
+                      </td>
+                      <td className="px-4 py-3 text-center font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                        {formatCurrency(totalPenaltyHt, p.currency)}
+                      </td>
+                      <td className="px-4 py-3 text-center font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                        {formatCurrency(netRemainingContractHt, p.currency)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* Statut des devis Table */}
+            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-100">
+                <h3 className="text-xs font-bold text-slate-900">Statut des devis</h3>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[#0A5C2B]">
+                      <th className="px-4 py-2.5 text-left font-bold">Laboratoires</th>
+                      <th className="px-4 py-2.5 text-right font-bold whitespace-nowrap">Montant Global HT</th>
+                      <th className="px-4 py-2.5 text-center font-bold whitespace-nowrap">
+                        Date limite Validité de l&apos;offre
+                      </th>
+                      <th className="px-4 py-2.5 text-right font-bold whitespace-nowrap">
+                        Durée de validité (j)
+                      </th>
+                      <th className="px-4 py-2.5 text-center font-bold whitespace-nowrap">Devis expirée</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {quotesComputed.map((q, idx) => (
+                      <tr key={idx} className={idx % 2 === 1 ? 'bg-slate-50/70' : ''}>
+                        <td className="px-4 py-2.5 font-medium text-slate-900">{q.laboratory}</td>
+                        <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                          {formatCurrency(q.amountHt, p.currency)}
+                        </td>
+                        <td className="px-4 py-2.5 text-center font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                          {formatDateFr(q.validUntilDate)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-900">
+                          {q.validityDays}
+                        </td>
+                        <td
+                          className={`px-4 py-2.5 text-center font-semibold whitespace-nowrap ${
+                            q.isExpired
+                              ? 'bg-[#F4CCCC] text-red-900'
+                              : 'bg-[#D9EAD3] text-[#0A5C2B]'
+                          }`}
+                        >
+                          {q.computedStatus}
+                        </td>
+                      </tr>
+                    ))}
+                    {quotesComputed.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                          Aucun devis enregistré. Importez la feuille « Devis » depuis Excel ou ajoutez des devis via « Modifier ».
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                  {quotesComputed.length > 0 && (
+                    <tfoot>
+                      <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-[#0A5C2B]">
+                        <td className="px-4 py-2.5">Total</td>
+                        <td className="px-4 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          {formatCurrency(totalQuotesHt, p.currency)}
+                        </td>
+                        <td className="px-4 py-2.5" colSpan={2} />
+                        <td
+                          className={`px-4 py-2.5 text-center whitespace-nowrap ${
+                            hasExpiredQuotes ? 'text-red-700' : 'text-[#0A5C2B]'
+                          }`}
+                        >
+                          {hasExpiredQuotes ? 'Expirée' : 'Valide'}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </div>
             </section>

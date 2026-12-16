@@ -152,6 +152,9 @@
           "type": "string",
           "maxLength": 200
         },
+        "penaltyAmount": {
+          "type": "number"
+        },
         "sourceType": {
           "type": "string",
           "enum": ["seed", "excel", "manual"]
@@ -222,6 +225,9 @@
         "durationDays": { "type": "number" },
         "progress": { "type": "number" },
         "delayDays": { "type": "number" },
+        "grossPenaltyPct": { "type": "number" },
+        "penaltyCapExceeded": { "type": "string", "maxLength": 64 },
+        "penaltyAmount": { "type": "number" },
         "status": {
           "type": "string",
           "enum": ["À faire", "Non démarré", "En cours", "Terminé", "En retard", "Bloqué"]
@@ -377,6 +383,20 @@
       },
       "required": ["orderIndex", "period", "expertName", "role", "budgetedDays", "consumedDays", "remainingDays", "variancePct", "alertLevel"]
     },
+    "QuoteDoc": {
+      "title": "QuoteDoc",
+      "description": "Laboratory or supplier financial quote line item",
+      "type": "object",
+      "properties": {
+        "orderIndex": { "type": "number" },
+        "laboratory": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "amountHt": { "type": "number" },
+        "validUntilDate": { "type": "string", "maxLength": 32 },
+        "validityDays": { "type": "number" },
+        "status": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["orderIndex", "laboratory", "amountHt", "validUntilDate", "validityDays", "status"]
+    },
     "PbixReportDoc": {
       "title": "PbixReportDoc",
       "description": "Power BI report metadata associated with a project",
@@ -440,6 +460,10 @@
     "/projects/{projectId}/hrControls/{hrControlId}": {
       "schema": { "$ref": "#/entities/HrControlDoc" },
       "description": "HR control variance summaries for a project"
+    },
+    "/projects/{projectId}/quotes/{quoteId}": {
+      "schema": { "$ref": "#/entities/QuoteDoc" },
+      "description": "Laboratory or supplier quotes (Devis) for a project"
     },
     "/projects/{projectId}/pbixReports/{reportId}": {
       "schema": { "$ref": "#/entities/PbixReportDoc" },

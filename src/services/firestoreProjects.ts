@@ -31,6 +31,7 @@ import type {
   ProjectInputPayload,
   ProjectOverviewMeta,
   ProjectStatus,
+  Quote,
   Task,
   TaskStatus,
 } from '../types/project.ts';
@@ -142,6 +143,7 @@ function mapDocToProject(id: string, data: DocumentData): Project {
     currency: String(data.currency ?? 'TND'),
     currentPhaseNumber: Number(data.currentPhaseNumber ?? 0),
     currentPhaseStatus: String(data.currentPhaseStatus ?? ''),
+    penaltyAmount: Number(data.penaltyAmount ?? 0),
     sourceType:
       data.sourceType === 'excel' || data.sourceType === 'seed' || data.sourceType === 'manual'
         ? data.sourceType
@@ -367,13 +369,14 @@ export async function getProjectBundleFirestore(projectId: string): Promise<Proj
     }
   };
 
-  const [phasesRaw, tasksRaw, expertsRaw, assignmentsRaw, hrEntriesRaw, hrControlsRaw, pbixRaw] = await Promise.all([
+  const [phasesRaw, tasksRaw, expertsRaw, assignmentsRaw, hrEntriesRaw, hrControlsRaw, quotesRaw, pbixRaw] = await Promise.all([
     readSub<Phase>('phases'),
     readSub<Task>('tasks'),
     readSub<Expert>('experts'),
     readSub<Assignment>('assignments'),
     readSub<HrEntry>('hrEntries'),
     readSub<HrControl>('hrControls'),
+    readSub<Quote>('quotes'),
     readSub<PbixReport>('pbixReports'),
   ]);
 
@@ -403,6 +406,11 @@ export async function getProjectBundleFirestore(projectId: string): Promise<Proj
     projectId,
   }));
   const hrControls: HrControl[] = sortByOrder(hrControlsRaw).map(({ docId, ...rest }) => ({
+    ...rest,
+    id: docId,
+    projectId,
+  }));
+  const quotes: Quote[] = sortByOrder(quotesRaw).map(({ docId, ...rest }) => ({
     ...rest,
     id: docId,
     projectId,
@@ -437,6 +445,7 @@ export async function getProjectBundleFirestore(projectId: string): Promise<Proj
     assignments,
     hrEntries,
     hrControls,
+    quotes,
     pbixReport,
   };
 }
@@ -541,6 +550,13 @@ export async function saveProjectBundleFirestore(
     durationDays: nonNeg(ph.durationDays),
     progress: clamp(nonNeg(ph.progress), 0, 100),
     delayDays: nonNeg(ph.delayDays),
+    ...(typeof ph.grossPenaltyPct === 'number' && Number.isFinite(ph.grossPenaltyPct)
+      ? { grossPenaltyPct: clamp(nonNeg(ph.grossPenaltyPct), 0, 100) }
+      : {}),
+    ...(ph.penaltyCapExceeded ? { penaltyCapExceeded: str(ph.penaltyCapExceeded, 64) } : {}),
+    ...(typeof ph.penaltyAmount === 'number' && Number.isFinite(ph.penaltyAmount)
+      ? { penaltyAmount: nonNeg(ph.penaltyAmount) }
+      : {}),
     status: coerceTaskStatus(ph.status),
   }));
 
@@ -613,6 +629,15 @@ export async function saveProjectBundleFirestore(
     alertLevel: coerceAlertLevel(c.alertLevel),
   }));
 
+  const sanitizedQuotes = (payload.quotes || []).slice(0, 200).map((q, idx) => ({
+    orderIndex: idx,
+    laboratory: str(q.laboratory, 200, `Laboratoire ${idx + 1}`),
+    amountHt: nonNeg(q.amountHt),
+    validUntilDate: str(q.validUntilDate, 32),
+    validityDays: Number.isFinite(Number(q.validityDays)) ? Math.round(Number(q.validityDays)) : 0,
+    status: /expir/i.test(String(q.status || '')) ? 'Expirée' : 'Valide',
+  }));
+
   const expertNamesSet = new Set<string>();
   for (const ex of sanitizedExperts) {
     if (ex.name) expertNamesSet.add(ex.name);
@@ -647,6 +672,7 @@ export async function saveProjectBundleFirestore(
     currency: str(p.currency, 16, 'TND'),
     currentPhaseNumber: nonNeg(p.currentPhaseNumber),
     currentPhaseStatus: str(p.currentPhaseStatus, 200, safeStatus),
+    penaltyAmount: nonNeg(p.penaltyAmount),
     sourceType: p.sourceType === 'excel' || p.sourceType === 'seed' || p.sourceType === 'manual' ? p.sourceType : 'manual',
     phasesCount: sanitizedPhases.length,
     expertNames,
@@ -665,6 +691,7 @@ export async function saveProjectBundleFirestore(
     { name: 'assignments', items: sanitizedAssignments },
     { name: 'hrEntries', items: sanitizedHrEntries },
     { name: 'hrControls', items: sanitizedHrControls },
+    { name: 'quotes', items: sanitizedQuotes },
   ];
 
   if (isUpdate) {
@@ -705,7 +732,7 @@ export async function deleteProjectFirestore(projectId: string): Promise<void> {
     throw new Error('Identifiant de projet invalide.');
   }
 
-  const subNames = ['phases', 'tasks', 'experts', 'assignments', 'hrEntries', 'hrControls', 'pbixReports'];
+  const subNames = ['phases', 'tasks', 'experts', 'assignments', 'hrEntries', 'hrControls', 'quotes', 'pbixReports'];
   const ops: BatchWriteOp[] = [];
 
   for (const sub of subNames) {
@@ -758,7 +785,7 @@ export async function upsertPbixReportFirestore(
   const sanitizedTables: string[] = (
     input.tables && input.tables.length > 0
       ? input.tables
-      : ['Projet', 'Phases', 'Planning', 'Experts', 'Affectations', 'RH', 'Contrôle RH']
+      : ['Projet', 'Pénalités', 'Phases', 'Planning', 'Experts', 'Affectations', 'RH', 'Contrôle RH', 'Devis']
   )
     .slice(0, 50)
     .map((t) => str(t, 120))

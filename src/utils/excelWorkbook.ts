@@ -9,6 +9,7 @@ import type {
   ProjectBundle,
   ProjectInputPayload,
   ProjectStatus,
+  Quote,
   Task,
   TaskStatus,
 } from '../types/project.ts';
@@ -31,17 +32,28 @@ function findWorksheet(workbook: ExcelJS.Workbook, candidates: string[]): ExcelJ
   return null;
 }
 
-function unwrapCellValue(val: ExcelJS.CellValue): unknown {
+function unwrapCellValue(val: ExcelJS.CellValue, numFmt?: string): unknown {
   if (val === null || val === undefined) return '';
+  let unwrapped: unknown = val;
   if (typeof val === 'object') {
-    if (val instanceof Date) return val;
-    if ('result' in val && val.result !== undefined) return val.result;
-    if ('richText' in val && Array.isArray(val.richText)) {
-      return val.richText.map((r) => r.text).join('');
+    if (val instanceof Date) {
+      unwrapped = val;
+    } else if ('result' in val) {
+      if (val.result === undefined) return '';
+      if (val.result && typeof val.result === 'object' && 'error' in val.result) return '';
+      unwrapped = val.result;
+    } else if ('richText' in val && Array.isArray(val.richText)) {
+      unwrapped = val.richText.map((r) => r.text).join('');
+    } else if ('text' in val && typeof val.text === 'string') {
+      unwrapped = val.text;
+    } else if ('formula' in val) {
+      return '';
     }
-    if ('text' in val && typeof val.text === 'string') return val.text;
   }
-  return val;
+  if (typeof unwrapped === 'number' && Number.isFinite(unwrapped) && numFmt && numFmt.includes('%') && Math.abs(unwrapped) <= 2) {
+    return `${Math.round(unwrapped * 10000) / 100}%`;
+  }
+  return unwrapped;
 }
 
 function worksheetToObjects(ws: ExcelJS.Worksheet): Array<Record<string, unknown>> {
@@ -51,7 +63,7 @@ function worksheetToObjects(ws: ExcelJS.Worksheet): Array<Record<string, unknown
   ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
     const values: unknown[] = [];
     row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-      values[colNumber - 1] = unwrapCellValue(cell.value);
+      values[colNumber - 1] = unwrapCellValue(cell.value, cell.numFmt);
     });
 
     if (rowNumber === 1 || headers.length === 0) {
@@ -181,6 +193,8 @@ const PHASE_FIELD_ALIASES = [
   'Phase associee',
   'Code de la phase',
   'Code phase',
+  'Code ph.',
+  'Code ph',
   'Phase',
   'ID Phase',
   'Phase concernée',
@@ -200,6 +214,7 @@ function extractShortPhaseKey(val: string): string {
     .split(/[:\-–—]/)[0]
     .trim()
     .replace(/^phase\s*/i, '')
+    .replace(/^p(?=\d+$)/i, '')
     .replace(/[^a-z0-9]/g, '');
   return cleaned;
 }
@@ -316,15 +331,43 @@ export async function parseGerepExcelArrayBuffer(
     parseNumber(getField(projRow, ['Année', 'Annee', 'Year']), Number(startDate.slice(0, 4)) || 2026)
   );
   const contractAmount = parseNumber(
-    getField(projRow, ['Montant contractuel total', 'Montant contractuel', 'Budget HT', 'Montant', 'Budget']),
+    getField(projRow, ['Montant contractuel total HT', 'Montant contractuel HT', 'Montant contractuel total', 'Montant contractuel', 'Budget HT', 'Montant', 'Budget']),
     0
   );
   const billedAmount = parseNumber(
-    getField(projRow, ['Montant facturé total', 'Montant facturé', 'Montant facture', 'Facturé', 'Facture']),
+    getField(projRow, ['Montant facturé total HT', 'Montant facturé total', 'Montant facturé', 'Montant facture', 'Facturé', 'Facture']),
     0
   );
-  let progress = parseNumber(getField(projRow, ['Avancement', 'Avancement global', 'Taux avancement', 'Progress']), 0);
-  if (progress > 0 && progress <= 1) progress = Math.round(progress * 100);
+  const parsePctNumber = (val: unknown, fallback = 0): number => {
+    if (val === undefined || val === null || String(val).trim() === '') return fallback;
+    const rawStr = String(val).trim();
+    const num = parseNumber(val, fallback);
+    if (!rawStr.includes('%') && typeof val === 'number' && num > 0 && num <= 1) {
+      return Math.round(num * 10000) / 100;
+    }
+    return num;
+  };
+
+  let penaltyAmount = parseNumber(
+    getField(projRow, [
+      'Montant de pénalité HT',
+      'Montant pénalité HT',
+      'Montant penalite HT',
+      'Pénalité (TND HT)',
+      'Penalite (TND HT)',
+      'Pénalité brute (TND HT)',
+      'Penalite brute (TND HT)',
+      'Pénalité HT',
+      'Penalite HT',
+      'Montant pénalité',
+      'Pénalité nette (TND HT)',
+      'Penalite nette (TND HT)',
+    ]),
+    0
+  );
+  const progress = Math.round(
+    parsePctNumber(getField(projRow, ['Avancement', 'Avancement global', 'Taux avancement', 'Progress']), 0)
+  );
   const statusRaw = getField(projRow, ['Statut', 'Statut du projet', 'Statut phase courante', 'Statut de la phase en cours', 'État', 'Status']);
   const status = normalizeProjectStatus(statusRaw);
   const currentPhaseNumber = Math.round(
@@ -343,8 +386,48 @@ export async function parseGerepExcelArrayBuffer(
       const code = String(getField(r, ['Code de la phase', 'Code phase', 'Code', 'ID Phase', 'Phase']) ?? '').trim();
       const phTitle = String(getField(r, ['Intitulé de la phase', 'Intitulé', 'Désignation', 'Libelle', 'Phase']) ?? '').trim();
       if (!code && !phTitle) continue;
-      let pProg = parseNumber(getField(r, ['Avancement', 'Avancement %', 'Progress']), 0);
-      if (pProg > 0 && pProg <= 1) pProg = Math.round(pProg * 100);
+      if (/^total$/i.test(code)) continue;
+      let pProg = Math.round(parsePctNumber(getField(r, ['Avancement', 'Avancement %', 'Progress']), 0));
+      pProg = Math.min(100, Math.max(0, pProg));
+
+      const rawGrossPen = getField(r, ['Penalite brute (%)', 'Pénalité brute (%)', 'Pénalité brute', 'Penalite brute', 'Pénalité (%)', 'Penalite (%)']);
+      let grossPenaltyPct: number | undefined;
+      if (rawGrossPen !== undefined && String(rawGrossPen).trim() !== '') {
+        const gp = parsePctNumber(rawGrossPen, 0);
+        grossPenaltyPct = Math.min(100, Math.max(0, gp));
+      }
+
+      const rawCap = String(
+        getField(r, [
+          'Dépassement plafond pénalité (5 % par phase)',
+          'Dépassement plafond pénalité',
+          'Depassement plafond penalite',
+          'Plafond pénalité',
+          'Dépassement plafond',
+        ]) ?? ''
+      ).trim();
+      const penaltyCapExceeded = rawCap
+        ? /non/i.test(rawCap)
+          ? 'Non dépassée'
+          : /d[eé]pass|oui|true/i.test(rawCap)
+            ? 'Dépassée'
+            : rawCap
+        : undefined;
+
+      const rawPhasePenAmt = getField(r, [
+        'Montant de pénalité HT',
+        'Montant pénalité HT',
+        'Pénalité brute (TND HT)',
+        'Penalite brute (TND HT)',
+        'Pénalité (TND HT)',
+        'Montant pénalité',
+        'Pénalité HT',
+      ]);
+      const phasePenaltyAmount =
+        rawPhasePenAmt !== undefined && String(rawPhasePenAmt).trim() !== ''
+          ? Math.max(0, parseNumber(rawPhasePenAmt, 0))
+          : undefined;
+
       phases.push({
         code: code || `Phase ${phases.length + 1}`,
         title: phTitle || code,
@@ -352,7 +435,10 @@ export async function parseGerepExcelArrayBuffer(
         endDate: parseDateValue(getField(r, ['Date fin', 'Date de fin', 'Fin']), endDate),
         durationDays: Math.round(parseNumber(getField(r, ['Durée', 'Duree', 'Durée (j)']), 30)),
         progress: pProg,
-        delayDays: parseNumber(getField(r, ['Retard phase (j)', 'Retard phase', 'Retard (j)', 'Retard']), 0),
+        delayDays: parseNumber(getField(r, ['Retard phase (j)', 'Retard (jours)', 'Retard phase', 'Retard (j)', 'Retard']), 0),
+        ...(grossPenaltyPct !== undefined ? { grossPenaltyPct } : {}),
+        ...(penaltyCapExceeded !== undefined ? { penaltyCapExceeded } : {}),
+        ...(phasePenaltyAmount !== undefined ? { penaltyAmount: phasePenaltyAmount } : {}),
         status: normalizeTaskStatus(getField(r, ['Statut', 'Status'])),
       });
     }
@@ -360,15 +446,103 @@ export async function parseGerepExcelArrayBuffer(
     warnings.push('Feuille "Phases" absente : aucune phase importée.');
   }
 
+  // Dedicated "Pénalités" sheet (merges delayDays, grossPenaltyPct, penaltyCapExceeded, and penaltyAmount onto Phases)
+  const penaltiesSheet = findWorksheet(workbook, ['Pénalités', 'Penalites', 'Pénalité', 'Penalite']);
+  if (penaltiesSheet) {
+    let sheetPenaltySum = 0;
+    const penRows = worksheetToObjects(penaltiesSheet);
+    for (let rowIdx = 0; rowIdx < penRows.length; rowIdx++) {
+      const r = penRows[rowIdx];
+      const rawPhaseName = String(getField(r, ['Phase', 'Code de la phase', 'Code phase', 'Code']) ?? '').trim();
+      if (!rawPhaseName || /^total$/i.test(rawPhaseName)) continue;
+
+      const rowDelay = parseNumber(getField(r, ['Retard (jours)', 'Retard phase (j)', 'Retard (j)', 'Retard']), 0);
+      const dailyPen = parseNumber(getField(r, ['Pénalité par jour (TND)', 'Penalite par jour (TND)', 'Pénalité par jour']), 0);
+      const phaseAmt = parseNumber(getField(r, ['Montant de la phase (TND HT)', 'Montant de la phase', 'Montant phase']), 0);
+      const rawPct = getField(r, ['Pénalité brute (%)', 'Penalite brute (%)', 'Pénalité (%)', 'Penalite (%)']);
+      let grossPct = rawPct !== undefined && String(rawPct).trim() !== '' ? parsePctNumber(rawPct, 0) : 0;
+
+      const rawBrutAmt = getField(r, [
+        'Pénalité brute (TND HT)',
+        'Penalite brute (TND HT)',
+        'Montant de pénalité HT',
+        'Pénalité (TND HT)',
+        'Pénalité HT',
+      ]);
+      let penAmt = rawBrutAmt !== undefined && String(rawBrutAmt).trim() !== '' ? Math.max(0, parseNumber(rawBrutAmt, 0)) : 0;
+
+      if (penAmt === 0 && rowDelay > 0 && dailyPen > 0) {
+        penAmt = Math.round(rowDelay * dailyPen);
+      } else if (penAmt === 0 && grossPct > 0 && phaseAmt > 0) {
+        penAmt = Math.round((phaseAmt * grossPct) / 100);
+      }
+      if (grossPct === 0 && penAmt > 0 && phaseAmt > 0) {
+        grossPct = Math.round((penAmt / phaseAmt) * 1000) / 10;
+      }
+      sheetPenaltySum += penAmt;
+
+      const rawCap = String(
+        getField(r, [
+          'Dépassement plafond pénalité (5 % par phase)',
+          'Dépassement plafond pénalité',
+          'Depassement plafond penalite',
+          'Plafond pénalité',
+        ]) ?? ''
+      ).trim();
+      const capLabel = rawCap
+        ? /non/i.test(rawCap)
+          ? 'Non dépassée'
+          : /d[eé]pass|oui|true/i.test(rawCap)
+            ? 'Dépassée'
+            : rawCap
+        : grossPct > 5
+          ? 'Dépassée'
+          : 'Non dépassée';
+
+      const normRowPhase = normalizeKey(rawPhaseName);
+      const shortRowPhase = extractShortPhaseKey(rawPhaseName);
+      let targetPhase = phases.find((ph) => {
+        const nCode = normalizeKey(ph.code);
+        const nTitle = normalizeKey(ph.title || '');
+        const sCode = extractShortPhaseKey(ph.code);
+        return (
+          (nTitle && nTitle === normRowPhase) ||
+          nCode === normRowPhase ||
+          (shortRowPhase && sCode === shortRowPhase)
+        );
+      });
+      if (!targetPhase && rowIdx < phases.length) {
+        targetPhase = phases[rowIdx];
+      }
+      if (targetPhase) {
+        if (!targetPhase.delayDays && rowDelay > 0) targetPhase.delayDays = rowDelay;
+        if (targetPhase.grossPenaltyPct === undefined || targetPhase.grossPenaltyPct === 0) {
+          targetPhase.grossPenaltyPct = Math.min(100, Math.max(0, grossPct));
+        }
+        if (!targetPhase.penaltyCapExceeded) targetPhase.penaltyCapExceeded = capLabel;
+        if (!targetPhase.penaltyAmount && penAmt > 0) targetPhase.penaltyAmount = penAmt;
+      }
+    }
+
+    if (penaltyAmount === 0 && sheetPenaltySum > 0) {
+      penaltyAmount = Math.round(sheetPenaltySum * 100) / 100;
+    }
+  }
+
+  if (penaltyAmount === 0) {
+    const phasePenSum = phases.reduce((s, ph) => s + (ph.penaltyAmount ?? 0), 0);
+    if (phasePenSum > 0) penaltyAmount = Math.round(phasePenSum * 100) / 100;
+  }
+
   const planningSheet = findWorksheet(workbook, ['Planning', 'Tâches', 'Taches', 'Planification', 'Gantt']);
   const tasks: Task[] = [];
   if (planningSheet) {
     for (const r of worksheetToObjects(planningSheet)) {
-      const code = String(getField(r, ['Code de la tâche', 'Code tache', 'Code', 'Étiquette', 'Etiquette', 'ID Tâche']) ?? '').trim();
-      const desc = String(getField(r, ['Description de la tâche', 'Description', 'Intitulé', 'Tâche', 'Étiquette', 'Etiquette']) ?? '').trim();
+      const code = String(getField(r, ['Code de la tâche', 'Code tache', 'Code', 'N°', 'No', 'Étiquette', 'Etiquette', 'ID Tâche']) ?? '').trim();
+      const desc = String(getField(r, ['Description de la tâche', 'Description', 'Libellé', 'Libelle', 'Intitulé', 'Tâche', 'Étiquette', 'Etiquette']) ?? '').trim();
       if (!code && !desc) continue;
-      let tProg = parseNumber(getField(r, ["Pourcentage d'avancement", 'Avancement', 'Avancement %', 'Progress']), 0);
-      if (tProg > 0 && tProg <= 1) tProg = Math.round(tProg * 100);
+      let tProg = Math.round(parsePctNumber(getField(r, ["Pourcentage d'avancement", 'Avancement', 'Avancement %', 'Progress']), 0));
+      tProg = Math.min(100, Math.max(0, tProg));
       const resolvedCode = code || `T-${String(tasks.length + 1).padStart(2, '0')}`;
       tasks.push({
         phaseCode: resolveRowPhaseCode(getField(r, PHASE_FIELD_ALIASES), resolvedCode, phases),
@@ -379,7 +553,7 @@ export async function parseGerepExcelArrayBuffer(
         startDate: parseDateValue(getField(r, ['Date début', 'Date de début', 'Début', 'Debut']), startDate),
         endDate: parseDateValue(getField(r, ['Date fin', 'Date de fin', 'Fin']), endDate),
         durationDays: Math.round(parseNumber(getField(r, ['Durée', 'Duree', 'Durée (j)']), 15)),
-        dependencies: String(getField(r, ['Dépendances', 'Dependances', 'Prédécesseurs']) ?? '').trim(),
+        dependencies: String(getField(r, ['Dépendances', 'Dependances', 'Dépendance', 'Dependance', 'Prédécesseurs']) ?? '').trim(),
         deliverables: String(getField(r, ['Livrables', 'Livrable', 'Sorties']) ?? '').trim(),
         status: normalizeTaskStatus(getField(r, ['Statut', 'Status'])),
         progress: tProg,
@@ -419,11 +593,11 @@ export async function parseGerepExcelArrayBuffer(
   if (assignSheet) {
     for (const r of worksheetToObjects(assignSheet)) {
       const expertName = String(getField(r, ["Nom de l'expert", 'Responsable', 'Expert', 'Nom']) ?? '').trim();
-      const taskCode = String(getField(r, ['Tâches affectées', 'Code tâche', 'Tâche', 'Code', 'Étiquette']) ?? '').trim();
-      const taskLabel = String(getField(r, ['Étiquette', 'Libellé tâche', 'Description', 'Tâche', 'Tâches affectées']) ?? taskCode).trim();
+      const taskCode = String(getField(r, ['Tâches affectées', 'Code tâche', 'Code tache', 'N°', 'No', 'Tâche', 'Code', 'Étiquette']) ?? '').trim();
+      const taskLabel = String(getField(r, ['Libellé', 'Libelle', 'Étiquette', 'Libellé tâche', 'Description', 'Tâche', 'Tâches affectées']) ?? taskCode).trim();
       if (!expertName && !taskCode) continue;
-      let load = parseNumber(getField(r, ['Charge de travail', 'Charge %', 'Taux affectation']), 50);
-      if (load > 0 && load <= 1) load = Math.round(load * 100);
+      let load = Math.round(parsePctNumber(getField(r, ['Charge de travail', 'Charge %', 'Taux affectation']), 50));
+      load = Math.min(100, Math.max(0, load));
       const resolvedTaskCode = taskCode || '-';
       assignments.push({
         expertName: expertName || projectManager,
@@ -433,7 +607,7 @@ export async function parseGerepExcelArrayBuffer(
         taskLabel: taskLabel || taskCode || '-',
         activityType: normalizeActivityType(getField(r, ['Type', 'Catégorie'])),
         status: normalizeTaskStatus(getField(r, ['Statut', 'Status'])),
-        interventionDays: parseNumber(getField(r, ["Durée d'intervention", 'Jours', 'Durée']), 10),
+        interventionDays: parseNumber(getField(r, ["Durée d'intervention", 'Durée (j)', 'Jours', 'Durée']), 10),
         workloadPct: load,
       });
     }
@@ -446,9 +620,9 @@ export async function parseGerepExcelArrayBuffer(
       const expertName = String(getField(r, ["Nom de l'expert", 'Expert', 'Nom']) ?? '').trim();
       if (!expertName) continue;
       const expertMonths = parseNumber(getField(r, ['Mois-expert', 'Mois-expert total', 'Mois']), 0);
-      const monthlyRate = parseNumber(getField(r, ['Taux (TND/mois)', 'Taux moyen', 'Taux mensuel', 'Taux']), 17550);
+      const monthlyRate = parseNumber(getField(r, ['Taux (TND/mois)', 'Taux (TND / mois)', 'Taux moyen', 'Taux mensuel', 'Taux']), 17550);
       const remunerationHt = parseNumber(
-        getField(r, ['Rémunération totale HT', 'Rémunération HT', 'Rémunération', 'Coût', 'Montant']),
+        getField(r, ['Rémunération HT (TND)', 'Remuneration HT (TND)', 'Rémunération totale HT', 'Rémunération HT', 'Rémunération', 'Coût', 'Montant']),
         expertMonths * monthlyRate
       );
       const budgetHt = parseNumber(
@@ -507,6 +681,92 @@ export async function parseGerepExcelArrayBuffer(
     }
   }
 
+  const quotesSheet = findWorksheet(workbook, [
+    'Devis',
+    'Statut des devis',
+    'Analyse financière',
+    'Analyse financiere',
+    'Devis Laboratoires',
+    'Laboratoires',
+    'Offres',
+    'Dépenses',
+    'Depenses',
+  ]);
+  const quotes: Quote[] = [];
+  if (quotesSheet) {
+    const todayDate = new Date();
+    const todayMidnight = Date.UTC(todayDate.getUTCFullYear(), todayDate.getUTCMonth(), todayDate.getUTCDate());
+    for (const r of worksheetToObjects(quotesSheet)) {
+      const sheetPenalty = parseNumber(
+        getField(r, ['Montant de pénalité HT', 'Montant pénalité HT', 'Montant penalite HT', 'Pénalité HT']),
+        0
+      );
+      if (penaltyAmount === 0 && sheetPenalty > 0) {
+        penaltyAmount = sheetPenalty;
+      }
+
+      const laboratory = String(
+        getField(r, [
+          'Laboratoires',
+          'Laboratoire',
+          'Prestataire',
+          'Fournisseur',
+          'Organisme',
+          'Société',
+          'Societe',
+          'Nom',
+          'Devis',
+          'Libellé',
+        ]) ?? ''
+      ).trim();
+      if (!laboratory || /^total$/i.test(laboratory)) continue;
+
+      const amountHt = parseNumber(
+        getField(r, ['Montant Global HT', 'Montant devis HT', 'Montant HT', 'Montant Global', 'Montant', 'Total HT', 'Prix HT']),
+        0
+      );
+      const validUntilDate = parseDateValue(
+        getField(r, [
+          "Date limite Validité de l'offre",
+          "Date limite validité de l'offre",
+          'Date limite Validité',
+          'Date limite validite',
+          'Date limite',
+          'Date de validité',
+          'Date validité',
+          'Validité',
+          'Expiration',
+        ]),
+        ''
+      );
+      const rawDays = getField(r, ['Durée de validité (j)', 'Duree de validite (j)', 'Durée de validité', 'Jours restants', 'Validité (j)']);
+      let validityDays = rawDays !== undefined && String(rawDays).trim() !== '' ? Math.round(parseNumber(rawDays, 0)) : 0;
+      if (validUntilDate && /^\d{4}-\d{2}-\d{2}/.test(validUntilDate)) {
+        const validMs = Date.parse(`${validUntilDate.slice(0, 10)}T00:00:00Z`);
+        if (Number.isFinite(validMs)) {
+          validityDays = Math.round((validMs - todayMidnight) / 86400000);
+        }
+      }
+      const rawStatus = String(getField(r, ['Devis expirée', 'Devis expiree', 'Devis expiré', 'Statut', 'État']) ?? '').trim();
+      const computedStatus =
+        validUntilDate || (rawDays !== undefined && String(rawDays).trim() !== '')
+          ? validityDays < 0
+            ? 'Expirée'
+            : 'Valide'
+          : /expir/i.test(rawStatus)
+            ? 'Expirée'
+            : 'Valide';
+
+      quotes.push({
+        laboratory,
+        amountHt,
+        validUntilDate,
+        validityDays,
+        status: computedStatus,
+      });
+    }
+  }
+
   if (errors.length > 0) {
     return { valid: false, errors, warnings, detectedSheets };
   }
@@ -536,6 +796,7 @@ export async function parseGerepExcelArrayBuffer(
         currency,
         currentPhaseNumber,
         currentPhaseStatus,
+        penaltyAmount,
         sourceType: 'excel',
       },
       phases,
@@ -544,6 +805,7 @@ export async function parseGerepExcelArrayBuffer(
       assignments,
       hrEntries,
       hrControls,
+      quotes,
     },
   };
 }
@@ -587,6 +849,7 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
       'Statut',
       'Phase en cours',
       'Statut phase courante',
+      'Pénalité (TND HT)',
       'Secteur',
       'Devise',
     ],
@@ -608,6 +871,7 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
         p?.status ?? 'Non démarré',
         p?.currentPhaseNumber ?? 0,
         p?.currentPhaseStatus ?? 'Non démarré',
+        p?.penaltyAmount ?? 0,
         p?.sector ?? 'Sauvegarde Environnementale et Sociale',
         p?.currency ?? 'TND',
       ],
@@ -625,23 +889,81 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
           durationDays: 34,
           progress: 0,
           delayDays: 0,
+          grossPenaltyPct: 0,
+          penaltyCapExceeded: 'Non dépassée',
+          penaltyAmount: 0,
           status: 'Non démarré',
         },
       ];
+
+  addSheetWithRows(
+    wb,
+    'Pénalités',
+    [
+      'Phase',
+      'Date contractuelle de remise',
+      'Retard (jours)',
+      'Pénalité brute (%)',
+      'Pénalité brute (TND HT)',
+      'Dépassement plafond pénalité (5 % par phase)',
+      'Pénalité plafonnée (%)',
+    ],
+    phasesData.map((ph) => {
+      const grossPct =
+        typeof ph.grossPenaltyPct === 'number'
+          ? ph.grossPenaltyPct
+          : ph.delayDays > 0
+            ? Math.min(10, Math.round(ph.delayDays * 0.2 * 10) / 10)
+            : 0;
+      const capLabel = ph.penaltyCapExceeded || (grossPct > 5 ? 'Dépassée' : 'Non dépassée');
+      const phaseTitle = ph.title || ph.code;
+      return [
+        phaseTitle,
+        ph.endDate,
+        ph.delayDays,
+        grossPct,
+        ph.penaltyAmount ?? 0,
+        capLabel,
+        Math.min(grossPct, 5),
+      ];
+    })
+  );
   addSheetWithRows(
     wb,
     'Phases',
-    ['Code de la phase', 'Intitulé de la phase', 'Date début', 'Date fin', 'Durée', 'Avancement', 'Retard phase (j)', 'Statut'],
-    phasesData.map((ph) => [
-      ph.code,
-      ph.title,
-      ph.startDate,
-      ph.endDate,
-      ph.durationDays,
-      ph.progress,
-      ph.delayDays,
-      ph.status,
-    ])
+    [
+      'Code de la phase',
+      'Intitulé de la phase',
+      'Date début',
+      'Date fin',
+      'Durée',
+      'Avancement',
+      'Retard phase (j)',
+      'Dépassement plafond pénalité (5 % par phase)',
+      'Pénalité brute (%)',
+      'Statut',
+    ],
+    phasesData.map((ph) => {
+      const grossPct =
+        typeof ph.grossPenaltyPct === 'number'
+          ? ph.grossPenaltyPct
+          : ph.delayDays > 0
+            ? Math.min(10, Math.round(ph.delayDays * 0.2 * 10) / 10)
+            : 0;
+      const capLabel = ph.penaltyCapExceeded || (grossPct > 5 ? 'Dépassée' : 'Non dépassée');
+      return [
+        ph.code,
+        ph.title,
+        ph.startDate,
+        ph.endDate,
+        ph.durationDays,
+        ph.progress,
+        ph.delayDays,
+        capLabel,
+        grossPct,
+        ph.status,
+      ];
+    })
   );
 
   const tasksData = bundle?.tasks.length
@@ -852,6 +1174,30 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
       c.remainingDays,
       c.variancePct,
       c.alertLevel,
+    ])
+  );
+
+  const quotesData = bundle?.quotes?.length
+    ? bundle.quotes
+    : [
+        {
+          laboratory: 'Laboratoire Exemple',
+          amountHt: 9000,
+          validUntilDate: '2027-08-27',
+          validityDays: 254,
+          status: 'Valide',
+        },
+      ];
+  addSheetWithRows(
+    wb,
+    'Devis',
+    ['Laboratoires', 'Montant Global HT', "Date limite Validité de l'offre", 'Durée de validité (j)', 'Devis expirée'],
+    quotesData.map((q) => [
+      q.laboratory,
+      q.amountHt,
+      q.validUntilDate,
+      q.validityDays ?? 0,
+      q.status ?? 'Valide',
     ])
   );
 

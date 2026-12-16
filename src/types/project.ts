@@ -24,6 +24,7 @@ export interface Project {
   currency: string;
   currentPhaseNumber: number;
   currentPhaseStatus: string;
+  penaltyAmount?: number;
   sourceType: 'seed' | 'excel' | 'manual';
   phasesCount?: number;
   expertNames?: string[];
@@ -42,6 +43,9 @@ export interface Phase {
   durationDays: number;
   progress: number;
   delayDays: number;
+  grossPenaltyPct?: number;
+  penaltyCapExceeded?: string;
+  penaltyAmount?: number;
   status: TaskStatus;
 }
 
@@ -119,6 +123,16 @@ export interface HrControl {
   alertLevel: 'Normal' | 'Vigilance' | 'Dépassement';
 }
 
+export interface Quote {
+  id?: string;
+  projectId?: string;
+  laboratory: string;
+  amountHt: number;
+  validUntilDate: string;
+  validityDays?: number;
+  status?: string;
+}
+
 export interface PbixVisualMeta {
   title: string;
   visualType: string;
@@ -158,6 +172,7 @@ export interface ProjectBundle {
   assignments: Assignment[];
   hrEntries: HrEntry[];
   hrControls: HrControl[];
+  quotes?: Quote[];
   pbixReport: PbixReport | null;
 }
 
@@ -169,6 +184,7 @@ export interface ProjectInputPayload {
   assignments: Assignment[];
   hrEntries: HrEntry[];
   hrControls: HrControl[];
+  quotes?: Quote[];
 }
 
 export interface PortfolioSummary {

@@ -18,6 +18,7 @@ import type {
   Phase,
   ProjectInputPayload,
   ProjectStatus,
+  Quote,
   Task,
   TaskStatus,
 } from '../types/project.ts';
@@ -77,6 +78,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
   const [currency, setCurrency] = useState('TND');
   const [currentPhaseNumber, setCurrentPhaseNumber] = useState(1);
   const [currentPhaseStatus, setCurrentPhaseStatus] = useState('En cours');
+  const [penaltyAmount, setPenaltyAmount] = useState(0);
   const [sourceType, setSourceType] = useState<'seed' | 'excel' | 'manual'>('manual');
 
   // Child collections
@@ -86,6 +88,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [hrEntries, setHrEntries] = useState<HrEntry[]>([]);
   const [hrControls, setHrControls] = useState<HrControl[]>([]);
+  const [quotes, setQuotes] = useState<Quote[]>([]);
 
   // Power BI association
   const [pbixFile, setPbixFile] = useState<File | null>(null);
@@ -120,6 +123,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
     setCurrency(p.currency);
     setCurrentPhaseNumber(p.currentPhaseNumber);
     setCurrentPhaseStatus(p.currentPhaseStatus);
+    setPenaltyAmount(p.penaltyAmount ?? 0);
     setSourceType(p.sourceType || 'excel');
     setPhases(payload.phases);
     setTasks(payload.tasks);
@@ -127,6 +131,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
     setAssignments(payload.assignments);
     setHrEntries(payload.hrEntries);
     setHrControls(payload.hrControls);
+    setQuotes(payload.quotes ?? []);
   };
 
   useEffect(() => {
@@ -155,6 +160,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
       setCurrency('TND');
       setCurrentPhaseNumber(1);
       setCurrentPhaseStatus('En cours');
+      setPenaltyAmount(0);
       setSourceType('manual');
       setPhases([
         {
@@ -173,6 +179,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
       setAssignments([]);
       setHrEntries([]);
       setHrControls([]);
+      setQuotes([]);
       setPbixFile(null);
       setExistingPbixName('');
       setWorkspaceId('');
@@ -204,6 +211,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
         setCurrency(p.currency);
         setCurrentPhaseNumber(p.currentPhaseNumber);
         setCurrentPhaseStatus(p.currentPhaseStatus);
+        setPenaltyAmount(p.penaltyAmount ?? 0);
         setSourceType(p.sourceType);
         setPhases(bundle.phases);
         setTasks(bundle.tasks);
@@ -211,6 +219,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
         setAssignments(bundle.assignments);
         setHrEntries(bundle.hrEntries);
         setHrControls(bundle.hrControls);
+        setQuotes(bundle.quotes ?? []);
         setPbixFile(null);
         setExistingPbixName(bundle.pbixReport?.fileName || '');
         setWorkspaceId(bundle.pbixReport?.workspaceId || '');
@@ -322,6 +331,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
         currency: currency.trim() || 'TND',
         currentPhaseNumber: Number(currentPhaseNumber) || 0,
         currentPhaseStatus: currentPhaseStatus.trim() || status,
+        penaltyAmount: Math.max(0, Number(penaltyAmount) || 0),
         sourceType: editingProjectId ? sourceType : 'manual',
       },
       phases,
@@ -330,6 +340,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
       assignments: derivedAssignments,
       hrEntries: derivedHrEntries,
       hrControls: derivedHrControls,
+      quotes,
     };
 
     try {
@@ -488,7 +499,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
               <p className="text-xs text-slate-500 mt-1">
                 Feuilles prises en charge :{' '}
                 <span className="font-mono text-slate-700">
-                  Projet, Phases, Planning, Experts, Affectations, RH, Contrôle RH
+                  Projet, Pénalités, Phases, Planning, Experts, Affectations, RH, Contrôle RH, Devis
                 </span>{' '}
                 (ou feuille unique synthétique).
               </p>
@@ -509,7 +520,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
               {excelFile ? excelFile.name : 'Sélectionner un fichier Excel (.xlsx)'}
             </div>
             <div className="mt-1 text-xs text-slate-500">
-              Génération automatique des 4 vues Power BI : Sommaire, Gantt, Arborescence, Ressources humaines.
+              Génération automatique des 5 vues Power BI : Sommaire, Gantt, Arborescence, Ressources humaines, Analyse financière.
             </div>
             <input type="file" accept=".xlsx" onChange={handleSelectExcel} className="hidden" />
           </label>
@@ -590,6 +601,12 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
                       <div className="text-slate-500">Lignes RH</div>
                       <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
                         {excelPreview.payload.hrEntries.length}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500">Devis labos</div>
+                      <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
+                        {excelPreview.payload.quotes?.length ?? 0}
                       </div>
                     </div>
                   </div>
@@ -815,6 +832,18 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
               </div>
 
               <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Montant de pénalité HT</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={penaltyAmount}
+                  onChange={(e) => setPenaltyAmount(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#004890]"
+                />
+              </div>
+
+              <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Avancement (%)</label>
                 <input
                   type="number"
@@ -872,14 +901,15 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
             </div>
 
             {phases.length > 0 && (
-              <div className="hidden md:grid md:grid-cols-12 gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500 px-0.5">
-                <span className="col-span-2">Code</span>
-                <span className="col-span-3">Intitulé</span>
-                <span className="col-span-2">Début</span>
-                <span className="col-span-2">Fin</span>
-                <span className="col-span-1">Avanc.%</span>
-                <span className="col-span-1">Retard (j)</span>
-                <span className="col-span-1 text-right">Statut</span>
+              <div className="hidden md:grid md:grid-cols-[1.1fr_2.2fr_1.2fr_1.2fr_0.7fr_0.7fr_0.7fr_1.4fr] gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500 px-0.5">
+                <span>Code</span>
+                <span>Intitulé</span>
+                <span>Début</span>
+                <span>Fin</span>
+                <span>Avanc.%</span>
+                <span>Retard (j)</span>
+                <span>Pén. (%)</span>
+                <span className="text-right">Statut</span>
               </div>
             )}
 
@@ -887,7 +917,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
               {phases.map((ph, idx) => (
                 <div
                   key={idx}
-                  className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center pb-2.5 border-b border-slate-100 last:border-0"
+                  className="grid grid-cols-1 md:grid-cols-[1.1fr_2.2fr_1.2fr_1.2fr_0.7fr_0.7fr_0.7fr_1.4fr] gap-2 items-center pb-2.5 border-b border-slate-100 last:border-0"
                 >
                   <input
                     type="text"
@@ -896,7 +926,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
                     onChange={(e) =>
                       setPhases((prev) => prev.map((item, i) => (i === idx ? { ...item, code: e.target.value } : item)))
                     }
-                    className="md:col-span-2 px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                    className="px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
                   />
                   <input
                     type="text"
@@ -905,7 +935,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
                     onChange={(e) =>
                       setPhases((prev) => prev.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item)))
                     }
-                    className="md:col-span-3 px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
+                    className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
                   />
                   <input
                     type="date"
@@ -915,7 +945,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
                         prev.map((item, i) => (i === idx ? { ...item, startDate: e.target.value } : item))
                       )
                     }
-                    className="md:col-span-2 px-2 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                    className="px-2 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
                   />
                   <input
                     type="date"
@@ -925,7 +955,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
                         prev.map((item, i) => (i === idx ? { ...item, endDate: e.target.value } : item))
                       )
                     }
-                    className="md:col-span-2 px-2 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                    className="px-2 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
                   />
                   <input
                     type="number"
@@ -938,7 +968,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
                         prev.map((item, i) => (i === idx ? { ...item, progress: Number(e.target.value) } : item))
                       )
                     }
-                    className="md:col-span-1 px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
+                    className="px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
                   />
                   <input
                     type="number"
@@ -951,9 +981,31 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
                         prev.map((item, i) => (i === idx ? { ...item, delayDays: Number(e.target.value) } : item))
                       )
                     }
-                    className="md:col-span-1 px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
+                    className="px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
                   />
-                  <div className="md:col-span-1 flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="any"
+                    placeholder="%"
+                    value={ph.grossPenaltyPct ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setPhases((prev) =>
+                        prev.map((item, i) =>
+                          i === idx
+                            ? {
+                                ...item,
+                                grossPenaltyPct: raw === '' ? undefined : Number(raw),
+                              }
+                            : item
+                        )
+                      );
+                    }}
+                    className="px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
+                  />
+                  <div className="flex items-center gap-1">
                     <select
                       value={ph.status}
                       onChange={(e) =>
@@ -1658,10 +1710,137 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
             </div>
           </section>
 
-          {/* 7. Association Power BI */}
+          {/* 7. Devis & Analyse financière (Laboratoires) */}
+          <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-base font-semibold text-[#00346A]">
+                7. Devis &amp; Analyse financière (Laboratoires / Sous-traitants)
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  const defaultDate = todayIso();
+                  setQuotes((prev) => [
+                    ...prev,
+                    {
+                      laboratory: '',
+                      amountHt: 0,
+                      validUntilDate: defaultDate,
+                      validityDays: 0,
+                      status: 'Valide',
+                    },
+                  ]);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#004890] bg-blue-50 hover:bg-blue-100 rounded-lg whitespace-nowrap cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Ajouter un devis</span>
+              </button>
+            </div>
+
+            {quotes.length > 0 && (
+              <div className="hidden md:grid md:grid-cols-12 gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <span className="col-span-4">Laboratoires</span>
+                <span className="col-span-3">Montant Global HT</span>
+                <span className="col-span-3">Date limite Validité de l&apos;offre</span>
+                <span className="col-span-2 text-right">Statut</span>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              {quotes.map((q, idx) => {
+                const now = new Date();
+                const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+                const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(q.validUntilDate || '');
+                const computedDays = m
+                  ? Math.round((Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) - todayUtc) / 86400000)
+                  : (q.validityDays ?? 0);
+                const expired = computedDays < 0 || /expir/i.test(q.status ?? '');
+                return (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center pb-2 border-b border-slate-100 last:border-0"
+                  >
+                    <input
+                      type="text"
+                      placeholder="Nom du laboratoire"
+                      value={q.laboratory}
+                      onChange={(e) =>
+                        setQuotes((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, laboratory: e.target.value } : item))
+                        )
+                      }
+                      className="md:col-span-4 px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      placeholder="Montant HT"
+                      value={q.amountHt}
+                      onChange={(e) =>
+                        setQuotes((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, amountHt: Number(e.target.value) } : item))
+                        )
+                      }
+                      className="md:col-span-3 px-2.5 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
+                    />
+                    <input
+                      type="date"
+                      value={q.validUntilDate}
+                      onChange={(e) => {
+                        const dateVal = e.target.value;
+                        const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateVal);
+                        const days = match
+                          ? Math.round(
+                              (Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) - todayUtc) / 86400000
+                            )
+                          : 0;
+                        setQuotes((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? {
+                                  ...item,
+                                  validUntilDate: dateVal,
+                                  validityDays: days,
+                                  status: days < 0 ? 'Expirée' : 'Valide',
+                                }
+                              : item
+                          )
+                        );
+                      }}
+                      className="md:col-span-3 px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                    />
+                    <div className="md:col-span-2 flex items-center justify-end gap-2">
+                      <span
+                        className={`px-2 py-1 text-[11px] font-semibold rounded ${
+                          expired ? 'bg-[#F8D7DA] text-[#842029]' : 'bg-[#D9EAD3] text-[#1E4620]'
+                        }`}
+                      >
+                        {expired ? `Expirée (${computedDays} j)` : `Valide (${computedDays} j)`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setQuotes((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="Supprimer le devis"
+                        className="p-1 text-slate-400 hover:text-red-600 shrink-0 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {quotes.length === 0 && (
+                <p className="text-xs text-slate-500">Aucun devis saisi pour ce projet.</p>
+              )}
+            </div>
+          </section>
+
+          {/* 8. Association Power BI */}
           <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
             <h3 className="font-display text-base font-semibold text-[#00346A]">
-              7. Association du Dashboard Power BI (.pbix) — optionnel
+              8. Association du Dashboard Power BI (.pbix) — optionnel
             </h3>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">

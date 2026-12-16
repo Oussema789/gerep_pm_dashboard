@@ -89,7 +89,7 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
             <div className="text-slate-600">
               Feuilles supportées :{' '}
               <span className="font-mono text-slate-800">
-                Projet, Phases, Planning, Experts, Affectations, RH, Contrôle RH
+                Projet, Pénalités, Phases, Planning, Experts, Affectations, RH, Contrôle RH, Devis
               </span>
             </div>
             <button
@@ -136,7 +136,7 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
                   Projet {preview.payload.project.projectCode} ({preview.payload.project.client}) prêt à importer
                 </span>
               </div>
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-slate-700">
+              <div className="grid grid-cols-3 sm:grid-cols-7 gap-2 text-slate-700">
                 <div>
                   Phases : <strong className="font-mono">{preview.payload.phases.length}</strong>
                 </div>
@@ -154,6 +154,9 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
                 </div>
                 <div>
                   Contrôle : <strong className="font-mono">{preview.payload.hrControls.length}</strong>
+                </div>
+                <div>
+                  Devis : <strong className="font-mono">{preview.payload.quotes?.length ?? 0}</strong>
                 </div>
               </div>
 

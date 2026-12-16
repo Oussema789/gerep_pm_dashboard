@@ -160,7 +160,7 @@ const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 export async function downloadExcelTemplate(): Promise<void> {
   const buffer = await buildGerepWorkbookArrayBuffer(undefined);
   const blob = new Blob([buffer], { type: XLSX_MIME });
-  triggerBlobDownload(blob, 'Modele_GEREP_7_Feuilles.xlsx');
+  triggerBlobDownload(blob, 'Modele_GEREP_9_Feuilles.xlsx');
 }
 
 export async function exportProjectExcel(projectId: string, projectCode: string): Promise<void> {
@@ -212,7 +212,7 @@ function buildFallbackPbixInspection(fileName: string, fileSizeBytes: number, pr
         visuals: [{ title: 'Charge Experts', visualType: 'clusteredColumnChart' }],
       },
     ] as PbixPageMeta[],
-    tables: ['Projet', 'Phases', 'Planning', 'Experts', 'Affectations', 'RH', 'Contrôle RH'],
+    tables: ['Projet', 'Pénalités', 'Phases', 'Planning', 'Experts', 'Affectations', 'RH', 'Contrôle RH', 'Devis'],
     notes: 'Fichier .pbix associé au projet (moteur BI natif actif).',
   };
 }
@@ -295,7 +295,7 @@ export async function updatePbixConfig(
     datasetId: config.datasetId?.trim() || '',
     embedUrl: config.embedUrl?.trim() || '',
     pages: current?.pages || [],
-    tables: current?.tables || ['Projet', 'Phases', 'Planning', 'Experts', 'Affectations', 'RH', 'Contrôle RH'],
+    tables: current?.tables || ['Projet', 'Pénalités', 'Phases', 'Planning', 'Experts', 'Affectations', 'RH', 'Contrôle RH', 'Devis'],
     notes: config.notes?.trim() ?? current?.notes ?? '',
   });
 }
