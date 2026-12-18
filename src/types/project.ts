@@ -46,6 +46,7 @@ export interface Phase {
   grossPenaltyPct?: number;
   penaltyCapExceeded?: string;
   penaltyAmount?: number;
+  contractAmountHt?: number;
   status: TaskStatus;
 }
 

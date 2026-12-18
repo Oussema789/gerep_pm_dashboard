@@ -228,6 +228,7 @@
         "grossPenaltyPct": { "type": "number" },
         "penaltyCapExceeded": { "type": "string", "maxLength": 64 },
         "penaltyAmount": { "type": "number" },
+        "contractAmountHt": { "type": "number" },
         "status": {
           "type": "string",
           "enum": ["À faire", "Non démarré", "En cours", "Terminé", "En retard", "Bloqué"]

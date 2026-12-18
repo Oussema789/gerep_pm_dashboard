@@ -1716,51 +1716,60 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
               </div>
             </section>
 
-            {/* Middle Row: Expert x Task Matrix + Stacked Bar Chart */}
+            {/* Middle Row: Montant Par phase + Stacked Bar Chart */}
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              {/* Matrix */}
+              {/* Montant Par phase */}
               <section className="bg-white border border-slate-200 rounded-xl p-4 overflow-x-auto">
-                <table className="w-full text-xs">
+                <h3 className="text-xs font-bold italic text-[#0A5C2B] text-center pb-2.5 border-b border-slate-100">
+                  Montant Par phase
+                </h3>
+                <table className="w-full text-xs mt-1">
                   <thead>
-                    <tr className="border-b-2 border-slate-200 text-slate-700">
-                      <th className="py-2 text-left font-bold">Expert</th>
-                      {rhStats.taskCodes.map((tc) => (
-                        <th key={tc} className="py-2 px-2 text-right font-semibold font-mono">
-                          {tc}
-                        </th>
-                      ))}
-                      <th className="py-2 pl-2 text-right font-bold">Total</th>
+                    <tr className="border-b-2 border-slate-200 text-slate-800">
+                      <th className="py-2 pr-3 text-left font-bold">Phase</th>
+                      <th className="py-2 pl-3 text-right font-bold whitespace-nowrap">
+                        Montant de la phase ({p.currency} HT)
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {rhStats.matrix.map((row) => (
-                      <tr key={row.expertName}>
-                        <td className="py-2 font-medium text-slate-800 whitespace-nowrap pr-2">{row.expertName}</td>
-                        {rhStats.taskCodes.map((tc) => (
-                          <td key={tc} className="py-2 px-2 text-right font-mono tabular-nums text-slate-700">
-                            {row.cols[tc] || 0}
-                          </td>
-                        ))}
-                        <td className="py-2 pl-2 text-right font-mono font-bold tabular-nums text-slate-900">
-                          {row.total}
+                    {(() => {
+                      const hasExplicit = bundle.phases.some(
+                        (ph) => typeof ph.contractAmountHt === 'number' && ph.contractAmountHt > 0
+                      );
+                      const totalDur = bundle.phases.reduce((sum, ph) => sum + Math.max(ph.durationDays || 0, 0), 0);
+                      return bundle.phases.map((ph, idx) => {
+                        const fallbackAmount =
+                          bundle.phases.length > 0 && p.contractAmount > 0
+                            ? totalDur > 0
+                              ? Math.round((p.contractAmount * (ph.durationDays || 0)) / totalDur)
+                              : Math.round(p.contractAmount / bundle.phases.length)
+                            : 0;
+                        const phaseAmount = hasExplicit ? (ph.contractAmountHt ?? 0) : fallbackAmount;
+                        const phaseLabel =
+                          /^phase\b/i.test(ph.title) || ph.title.startsWith(ph.code)
+                            ? ph.title
+                            : `${ph.code} : ${ph.title}`;
+                        return (
+                          <tr key={idx} className="hover:bg-slate-50">
+                            <td className="py-2.5 pr-3 font-medium text-slate-800">{phaseLabel}</td>
+                            <td className="py-2.5 pl-3 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                              {new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(
+                                Math.round(phaseAmount)
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      });
+                    })()}
+                    {bundle.phases.length === 0 && (
+                      <tr>
+                        <td colSpan={2} className="py-6 text-center text-slate-400">
+                          Aucune phase définie.
                         </td>
                       </tr>
-                    ))}
+                    )}
                   </tbody>
-                  <tfoot>
-                    <tr className="border-t-2 border-slate-200 font-bold text-slate-900">
-                      <td className="py-2">Total</td>
-                      {rhStats.taskCodes.map((tc) => {
-                        const colSum = rhStats.matrix.reduce((s, r) => s + (r.cols[tc] || 0), 0);
-                        return (
-                          <td key={tc} className="py-2 px-2 text-right font-mono tabular-nums">
-                            {Math.round(colSum * 10) / 10}
-                          </td>
-                        );
-                      })}
-                      <td className="py-2 pl-2 text-right font-mono tabular-nums">{rhStats.totalMonths}</td>
-                    </tr>
-                  </tfoot>
                 </table>
               </section>
 

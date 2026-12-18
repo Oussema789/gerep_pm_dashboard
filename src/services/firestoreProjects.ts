@@ -557,6 +557,9 @@ export async function saveProjectBundleFirestore(
     ...(typeof ph.penaltyAmount === 'number' && Number.isFinite(ph.penaltyAmount)
       ? { penaltyAmount: nonNeg(ph.penaltyAmount) }
       : {}),
+    ...(typeof ph.contractAmountHt === 'number' && Number.isFinite(ph.contractAmountHt)
+      ? { contractAmountHt: nonNeg(ph.contractAmountHt) }
+      : {}),
     status: coerceTaskStatus(ph.status),
   }));
 

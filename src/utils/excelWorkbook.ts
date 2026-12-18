@@ -428,6 +428,18 @@ export async function parseGerepExcelArrayBuffer(
           ? Math.max(0, parseNumber(rawPhasePenAmt, 0))
           : undefined;
 
+      const rawPhaseContractAmt = getField(r, [
+        'Montant de la phase (TND HT)',
+        'Montant de la phase',
+        'Montant phase HT',
+        'Montant phase',
+        'Montant HT',
+      ]);
+      const phaseContractAmount =
+        rawPhaseContractAmt !== undefined && String(rawPhaseContractAmt).trim() !== ''
+          ? Math.max(0, parseNumber(rawPhaseContractAmt, 0))
+          : undefined;
+
       phases.push({
         code: code || `Phase ${phases.length + 1}`,
         title: phTitle || code,
@@ -439,6 +451,7 @@ export async function parseGerepExcelArrayBuffer(
         ...(grossPenaltyPct !== undefined ? { grossPenaltyPct } : {}),
         ...(penaltyCapExceeded !== undefined ? { penaltyCapExceeded } : {}),
         ...(phasePenaltyAmount !== undefined ? { penaltyAmount: phasePenaltyAmount } : {}),
+        ...(phaseContractAmount !== undefined ? { contractAmountHt: phaseContractAmount } : {}),
         status: normalizeTaskStatus(getField(r, ['Statut', 'Status'])),
       });
     }
@@ -521,6 +534,7 @@ export async function parseGerepExcelArrayBuffer(
         }
         if (!targetPhase.penaltyCapExceeded) targetPhase.penaltyCapExceeded = capLabel;
         if (!targetPhase.penaltyAmount && penAmt > 0) targetPhase.penaltyAmount = penAmt;
+        if (!targetPhase.contractAmountHt && phaseAmt > 0) targetPhase.contractAmountHt = phaseAmt;
       }
     }
 
@@ -892,6 +906,7 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
           grossPenaltyPct: 0,
           penaltyCapExceeded: 'Non dépassée',
           penaltyAmount: 0,
+          contractAmountHt: p?.contractAmount ?? 657300,
           status: 'Non démarré',
         },
       ];
@@ -901,6 +916,7 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
     'Pénalités',
     [
       'Phase',
+      'Montant de la phase (TND HT)',
       'Date contractuelle de remise',
       'Retard (jours)',
       'Pénalité brute (%)',
@@ -919,6 +935,7 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
       const phaseTitle = ph.title || ph.code;
       return [
         phaseTitle,
+        ph.contractAmountHt ?? 0,
         ph.endDate,
         ph.delayDays,
         grossPct,

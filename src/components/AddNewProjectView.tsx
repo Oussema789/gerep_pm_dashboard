@@ -901,7 +901,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
             </div>
 
             {phases.length > 0 && (
-              <div className="hidden md:grid md:grid-cols-[1.1fr_2.2fr_1.2fr_1.2fr_0.7fr_0.7fr_0.7fr_1.4fr] gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500 px-0.5">
+              <div className="hidden md:grid md:grid-cols-[1fr_2fr_1.15fr_1.15fr_0.65fr_0.65fr_0.65fr_0.95fr_1.35fr] gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500 px-0.5">
                 <span>Code</span>
                 <span>Intitulé</span>
                 <span>Début</span>
@@ -909,6 +909,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
                 <span>Avanc.%</span>
                 <span>Retard (j)</span>
                 <span>Pén. (%)</span>
+                <span>Montant HT</span>
                 <span className="text-right">Statut</span>
               </div>
             )}
@@ -917,7 +918,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
               {phases.map((ph, idx) => (
                 <div
                   key={idx}
-                  className="grid grid-cols-1 md:grid-cols-[1.1fr_2.2fr_1.2fr_1.2fr_0.7fr_0.7fr_0.7fr_1.4fr] gap-2 items-center pb-2.5 border-b border-slate-100 last:border-0"
+                  className="grid grid-cols-1 md:grid-cols-[1fr_2fr_1.15fr_1.15fr_0.65fr_0.65fr_0.65fr_0.95fr_1.35fr] gap-2 items-center pb-2.5 border-b border-slate-100 last:border-0"
                 >
                   <input
                     type="text"
@@ -998,6 +999,27 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
                             ? {
                                 ...item,
                                 grossPenaltyPct: raw === '' ? undefined : Number(raw),
+                              }
+                            : item
+                        )
+                      );
+                    }}
+                    className="px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    placeholder="HT"
+                    value={ph.contractAmountHt ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setPhases((prev) =>
+                        prev.map((item, i) =>
+                          i === idx
+                            ? {
+                                ...item,
+                                contractAmountHt: raw === '' ? undefined : Number(raw),
                               }
                             : item
                         )
