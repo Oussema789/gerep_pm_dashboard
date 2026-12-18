@@ -506,30 +506,14 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
 
     const uniqueExperts = Array.from(new Set(rhFiltered.map((h) => h.expertName)));
 
-    // Matrix: expert -> taskCode -> months
-    const matrix = uniqueExperts.map((exp) => {
-      const cols: Record<string, number> = {};
-      let rowTotal = 0;
-      for (const tc of taskCodes) {
-        const m = rhFiltered
-          .filter((h) => h.expertName === exp && (h.taskCode || 'T1') === tc)
-          .reduce((s, h) => s + h.expertMonths, 0);
-        cols[tc] = Math.round(m * 10) / 10;
-        rowTotal += m;
-      }
-      return { expertName: exp, cols, total: Math.round(rowTotal * 10) / 10 };
-    });
-
     return {
-      totalMonths: Math.round(totalMonths * 10) / 10,
+      totalMonths,
       totalRemuneration,
       totalBudget,
       avgRate,
       byExpert,
-      taskCodes,
       byTask,
       uniqueExperts,
-      matrix,
     };
   }, [rhFiltered]);
 
@@ -1639,7 +1623,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                   Mois-expert
                 </div>
                 <div className="mt-3 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-                  {rhStats.totalMonths}
+                  {Math.round(rhStats.totalMonths)}
                 </div>
               </div>
 
@@ -1686,7 +1670,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                       <tr key={idx}>
                         <td className="px-3.5 py-2 font-medium text-slate-900">{ex.expertName}</td>
                         <td className="px-3.5 py-2 text-slate-600">{ex.role}</td>
-                        <td className="px-3.5 py-2 text-right font-mono tabular-nums">{ex.months}</td>
+                        <td className="px-3.5 py-2 text-right font-mono tabular-nums">{Math.round(ex.months)}</td>
                         <td className="px-3.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
                           {formatCurrency(ex.avgRate, p.currency)}
                         </td>
@@ -1702,7 +1686,9 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                       <td className="px-3.5 py-2.5" colSpan={2}>
                         Total
                       </td>
-                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">{rhStats.totalMonths}</td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {Math.round(rhStats.totalMonths)}
+                      </td>
                       <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                         {formatCurrency(rhStats.avgRate, p.currency)}
                       </td>
@@ -1857,7 +1843,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                     {rhStats.byTask.map((t, idx) => (
                       <tr key={idx}>
                         <td className="px-3.5 py-2 text-slate-800 font-medium">{t.taskTitle}</td>
-                        <td className="px-3.5 py-2 text-right font-mono tabular-nums">{t.months}</td>
+                        <td className="px-3.5 py-2 text-right font-mono tabular-nums">{Math.round(t.months)}</td>
                         <td className="px-3.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
                           {formatCurrency(t.remuneration, p.currency)}
                         </td>
@@ -1871,7 +1857,9 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                   <tfoot>
                     <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-900">
                       <td className="px-3.5 py-2.5">Total</td>
-                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">{rhStats.totalMonths}</td>
+                      <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                        {Math.round(rhStats.totalMonths)}
+                      </td>
                       <td className="px-3.5 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                         {formatCurrency(rhStats.totalRemuneration, p.currency)}
                       </td>
