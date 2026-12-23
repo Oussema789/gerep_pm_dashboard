@@ -38,7 +38,7 @@ import type {
 
 const ADMIN_EMAIL = 'oussamakhlifi000@gmail.com';
 const VALID_PROJECT_STATUSES: ProjectStatus[] = ['En cours', 'Non démarré', 'Achevé', 'En retard'];
-const VALID_TASK_STATUSES: TaskStatus[] = ['À faire', 'Non démarré', 'En cours', 'Terminé', 'En retard', 'Bloqué'];
+const VALID_TASK_STATUSES: TaskStatus[] = ['À faire', 'Non démarré', "En attente d'OS", 'En cours', 'Terminé', 'En retard', 'Bloqué'];
 const VALID_ACTIVITY_TYPES: ActivityType[] = ['Phase', 'Tâche', 'Jalon', 'Validation', 'Livrable'];
 const VALID_ALERT_LEVELS: Array<'Normal' | 'Vigilance' | 'Dépassement'> = ['Normal', 'Vigilance', 'Dépassement'];
 
@@ -78,6 +78,7 @@ function coerceProjectStatus(val: unknown): ProjectStatus {
 function coerceTaskStatus(val: unknown): TaskStatus {
   const s = str(val, 32);
   if ((VALID_TASK_STATUSES as string[]).includes(s)) return s as TaskStatus;
+  if (/attente.*os|en\s*attente/i.test(s)) return "En attente d'OS";
   if (/retard/i.test(s)) return 'En retard';
   if (/bloqu/i.test(s)) return 'Bloqué';
   if (/termin|achev|valid/i.test(s)) return 'Terminé';
@@ -143,6 +144,8 @@ function mapDocToProject(id: string, data: DocumentData): Project {
     currency: String(data.currency ?? 'TND'),
     currentPhaseNumber: Number(data.currentPhaseNumber ?? 0),
     currentPhaseStatus: String(data.currentPhaseStatus ?? ''),
+    phaseProgressText: typeof data.phaseProgressText === 'string' ? data.phaseProgressText : '',
+    lastDeliveryDate: typeof data.lastDeliveryDate === 'string' ? data.lastDeliveryDate : '',
     penaltyAmount: Number(data.penaltyAmount ?? 0),
     sourceType:
       data.sourceType === 'excel' || data.sourceType === 'seed' || data.sourceType === 'manual'
@@ -560,6 +563,12 @@ export async function saveProjectBundleFirestore(
     ...(typeof ph.contractAmountHt === 'number' && Number.isFinite(ph.contractAmountHt)
       ? { contractAmountHt: nonNeg(ph.contractAmountHt) }
       : {}),
+    ...(ph.deliverable ? { deliverable: str(ph.deliverable, 400) } : {}),
+    ...(ph.serviceOrderDate ? { serviceOrderDate: str(ph.serviceOrderDate, 32) } : {}),
+    ...(ph.deliveryDate ? { deliveryDate: str(ph.deliveryDate, 32) } : {}),
+    ...(ph.contractualDeliveryDate ? { contractualDeliveryDate: str(ph.contractualDeliveryDate, 32) } : {}),
+    ...(ph.phaseProgressText ? { phaseProgressText: str(ph.phaseProgressText, 400) } : {}),
+    ...(ph.deliveryStatus ? { deliveryStatus: str(ph.deliveryStatus, 120) } : {}),
     status: coerceTaskStatus(ph.status),
   }));
 
@@ -575,6 +584,7 @@ export async function saveProjectBundleFirestore(
     durationDays: nonNeg(t.durationDays),
     dependencies: str(t.dependencies, 200),
     deliverables: str(t.deliverables, 400),
+    ...(t.trackingRule ? { trackingRule: str(t.trackingRule, 400) } : {}),
     status: coerceTaskStatus(t.status),
     progress: clamp(nonNeg(t.progress), 0, 100),
   }));
@@ -613,6 +623,7 @@ export async function saveProjectBundleFirestore(
     taskTitle: str(h.taskTitle, 400),
     expertMonths: nonNeg(h.expertMonths),
     monthlyRate: nonNeg(h.monthlyRate),
+    ...(h.rateUnit === 'day' || h.rateUnit === 'month' ? { rateUnit: h.rateUnit } : {}),
     remunerationHt: nonNeg(h.remunerationHt),
     budgetHt: nonNeg(h.budgetHt),
     plannedHours: nonNeg(h.plannedHours),
@@ -675,6 +686,8 @@ export async function saveProjectBundleFirestore(
     currency: str(p.currency, 16, 'TND'),
     currentPhaseNumber: nonNeg(p.currentPhaseNumber),
     currentPhaseStatus: str(p.currentPhaseStatus, 200, safeStatus),
+    ...(p.phaseProgressText ? { phaseProgressText: str(p.phaseProgressText, 400) } : {}),
+    ...(p.lastDeliveryDate ? { lastDeliveryDate: str(p.lastDeliveryDate, 32) } : {}),
     penaltyAmount: nonNeg(p.penaltyAmount),
     sourceType: p.sourceType === 'excel' || p.sourceType === 'seed' || p.sourceType === 'manual' ? p.sourceType : 'manual',
     phasesCount: sanitizedPhases.length,

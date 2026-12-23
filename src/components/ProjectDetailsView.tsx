@@ -20,6 +20,8 @@ import {
   formatCompactK,
   formatCurrency,
   formatDateFr,
+  formatDateLongFr,
+  getProjectDeliveryDisplay,
 } from '../utils/formatters.ts';
 import { GerepLogo } from './GerepLogo.tsx';
 import { DeleteProjectModal } from './DeleteProjectModal.tsx';
@@ -83,7 +85,8 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState<ProjectDashboardPage>('sommaire');
 
-  // Gantt slicers
+  // Gantt view mode & slicers
+  const [ganttViewMode, setGanttViewMode] = useState<'dg' | 'pm'>('pm');
   const [ganttPhase, setGanttPhase] = useState('ALL');
   const [ganttType, setGanttType] = useState('ALL');
 
@@ -177,6 +180,91 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
   const todayUtcMs = Date.UTC(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
   const todayFrLabel = `${String(nowDate.getDate()).padStart(2, '0')}/${String(nowDate.getMonth() + 1).padStart(2, '0')}/${nowDate.getFullYear()}`;
 
+  const isProject403 = Boolean(bundle && /^403[-_]?26/i.test(bundle.project.projectCode.trim()));
+
+  const p18NotificationReceived = useMemo(() => {
+    if (!bundle) return false;
+    const p18 = bundle.tasks.find((t) => /^p1\.8\b/i.test(t.code.trim()));
+    return Boolean(p18 && p18.status === 'Terminé');
+  }, [bundle]);
+
+  const isConditionalMilestone = (t: Task): boolean => {
+    if (t.status === 'Terminé') return false;
+    const codeNorm = t.code.trim().toLowerCase();
+    const rule = (t.trackingRule || '').trim();
+    const hasConditionalRule = /conditionn|d[ée]pend|en\s*attente|recevabilit|notification\s*(d['’])?\s*onth/i.test(rule);
+    if (isProject403 || /recevabilit|notification\s*onth/i.test(t.description)) {
+      if (/^p1\.8\b/i.test(codeNorm)) return true;
+      if (/^p1\.9\b/i.test(codeNorm)) return !p18NotificationReceived;
+    }
+    if (hasConditionalRule) {
+      if (/p1\.8/i.test(rule) && p18NotificationReceived) return false;
+      return true;
+    }
+    return false;
+  };
+
+  const effectivePhases = useMemo(() => {
+    if (!bundle) return [];
+    return bundle.phases.map((ph) => {
+      if (isProject403 && /^p?1\b/i.test(ph.code.trim().replace(/^phase\s*/i, ''))) {
+        const needsDateFix = !ph.deliveryDate && ph.endDate === '2026-10-12';
+        const outdatedDelivery = ph.deliveryDate === '2026-10-12';
+        const fixedDate = needsDateFix || outdatedDelivery ? '2026-12-03' : ph.deliveryDate || '';
+        return {
+          ...ph,
+          endDate: ph.endDate === '2026-10-12' ? '2026-12-03' : ph.endDate,
+          ...(fixedDate ? { deliveryDate: fixedDate } : {}),
+        };
+      }
+      return ph;
+    });
+  }, [bundle, isProject403]);
+
+  const effectiveTasks = useMemo(() => {
+    if (!bundle) return [];
+    return bundle.tasks.map((t) => {
+      const codeNorm = t.code.trim().toLowerCase();
+      if (isProject403 && /^p1\.7\b/i.test(codeNorm)) {
+        const nextStart = t.startDate === '2026-10-12' || !t.startDate ? '2026-12-03' : t.startDate;
+        const nextEnd = t.endDate === '2026-10-12' || !t.endDate ? '2026-12-03' : t.endDate;
+        return {
+          ...t,
+          startDate: nextStart,
+          endDate: nextEnd,
+          trackingRule: t.trackingRule?.trim() || 'Date fixe : 03/12/2026',
+          status: t.status === 'En retard' ? 'Terminé' : t.status,
+        };
+      }
+      if ((isProject403 || /recevabilit|notification\s*onth/i.test(t.description)) && /^p1\.8\b/i.test(codeNorm)) {
+        if (t.status === 'Terminé') return t;
+        return {
+          ...t,
+          startDate: '',
+          endDate: '',
+          trackingRule: t.trackingRule?.trim() || 'Conditionné par la recevabilité et la notification ONTH',
+          status: t.status === 'En retard' ? 'Non démarré' : t.status,
+        };
+      }
+      if (isProject403 && /^p1\.9\b/i.test(codeNorm) && !p18NotificationReceived) {
+        return {
+          ...t,
+          startDate: '',
+          endDate: '',
+          trackingRule: t.trackingRule?.trim() || 'Dépend de la réalisation de P1.8',
+          status: t.status === 'En retard' ? 'Non démarré' : t.status,
+        };
+      }
+      if (isConditionalMilestone(t)) {
+        return {
+          ...t,
+          status: t.status === 'En retard' ? 'Non démarré' : t.status,
+        };
+      }
+      return t;
+    });
+  }, [bundle, isProject403, p18NotificationReceived]);
+
   // Gantt calculations
   const ganttTimeline = useMemo(() => {
     if (!bundle) {
@@ -189,11 +277,14 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
       };
     }
     const dates: number[] = [];
-    for (const ph of bundle.phases) {
+    for (const ph of effectivePhases) {
       if (ph.startDate) dates.push(Date.parse(ph.startDate));
       if (ph.endDate) dates.push(Date.parse(ph.endDate));
+      if (ph.serviceOrderDate) dates.push(Date.parse(ph.serviceOrderDate));
+      if (ph.deliveryDate) dates.push(Date.parse(ph.deliveryDate));
+      if (ph.contractualDeliveryDate) dates.push(Date.parse(ph.contractualDeliveryDate));
     }
-    for (const t of bundle.tasks) {
+    for (const t of effectiveTasks) {
       if (t.startDate) dates.push(Date.parse(t.startDate));
       if (t.endDate) dates.push(Date.parse(t.endDate));
     }
@@ -265,7 +356,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
     const todayPct = Math.max(0, Math.min(100, ((todayUtcMs - minMs) / total) * 100));
 
     return { minMs, maxMs, ticks, todayPct, isTodayInRange };
-  }, [bundle, todayUtcMs]);
+  }, [bundle, effectivePhases, effectiveTasks, todayUtcMs]);
 
   const knownPhaseShortTokens = useMemo(
     () => new Set((bundle?.phases || []).map((ph) => extractShortPhaseToken(ph.code)).filter(Boolean)),
@@ -366,19 +457,19 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
 
   const ganttPhasesFiltered = useMemo(() => {
     if (!bundle) return [];
-    return bundle.phases.filter(
+    return effectivePhases.filter(
       (ph) => ganttPhase === 'ALL' || normalizePhaseToken(ph.code) === normalizePhaseToken(ganttPhase)
     );
-  }, [bundle, ganttPhase]);
+  }, [bundle, effectivePhases, ganttPhase]);
 
   const ganttTasksFiltered = useMemo(() => {
     if (!bundle) return [];
-    return bundle.tasks.filter((t) => {
+    return effectiveTasks.filter((t) => {
       if (!matchesPhaseSelection(t.phaseCode, t.code, ganttPhase, allTasksDefaultedToFirstPhase)) return false;
       if (ganttType !== 'ALL' && t.activityType !== ganttType) return false;
       return true;
     });
-  }, [bundle, ganttPhase, ganttType, allTasksDefaultedToFirstPhase, knownPhaseShortTokens]);
+  }, [bundle, effectiveTasks, ganttPhase, ganttType, allTasksDefaultedToFirstPhase, knownPhaseShortTokens]);
 
   // Arborescence (Decomposition Tree) calculations
   const treeFilteredAssignments = useMemo(() => {
@@ -435,23 +526,93 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
     );
   }, [treeFilteredAssignments, activeTreeExpert, activeTreePhase]);
 
+  const effectiveHrEntries = useMemo(() => {
+    if (!bundle) return [];
+    const hasExplicitDaily = bundle.hrEntries.some((h) => h.rateUnit === 'day');
+    return bundle.hrEntries.map((h) => {
+      if (h.rateUnit === 'day' || h.rateUnit === 'month') {
+        const unitRate =
+          h.monthlyRate > 0
+            ? h.monthlyRate
+            : h.expertMonths > 0 && h.remunerationHt > 0
+              ? Math.round((h.remunerationHt / h.expertMonths) * 100) / 100
+              : 0;
+        const unitQty =
+          h.expertMonths > 0
+            ? h.expertMonths
+            : unitRate > 0 && h.remunerationHt > 0
+              ? Math.round((h.remunerationHt / unitRate) * 100) / 100
+              : 0;
+        return { ...h, expertMonths: unitQty, monthlyRate: unitRate };
+      }
+      if (hasExplicitDaily) {
+        return { ...h, rateUnit: 'day' as const };
+      }
+      if (h.expertMonths === 0 && h.monthlyRate > 0 && h.remunerationHt > 0) {
+        return {
+          ...h,
+          expertMonths: Math.round((h.remunerationHt / h.monthlyRate) * 100) / 100,
+        };
+      }
+      if (h.expertMonths > 0 && h.monthlyRate === 0 && h.remunerationHt > 0) {
+        return {
+          ...h,
+          monthlyRate: Math.round((h.remunerationHt / h.expertMonths) * 100) / 100,
+        };
+      }
+      if (
+        h.expertMonths > 0 &&
+        h.monthlyRate > 0 &&
+        h.remunerationHt > 0 &&
+        Math.abs(h.expertMonths * h.monthlyRate - h.remunerationHt) / h.remunerationHt > 0.05
+      ) {
+        return {
+          ...h,
+          monthlyRate: Math.round((h.remunerationHt / h.expertMonths) * 100) / 100,
+        };
+      }
+      return h;
+    });
+  }, [bundle]);
+
+  const rhIsDaily = useMemo(
+    () => effectiveHrEntries.some((h) => h.rateUnit === 'day'),
+    [effectiveHrEntries]
+  );
+
   // RH calculations
   const rhFiltered = useMemo(() => {
     if (!bundle) return [];
-    return bundle.hrEntries.filter((h) => {
+    return effectiveHrEntries.filter((h) => {
       if (rhExpert !== 'ALL' && h.expertName !== rhExpert) return false;
       if (rhTask !== 'ALL' && (h.taskCode || h.taskTitle) !== rhTask) return false;
       return true;
     });
-  }, [bundle, rhExpert, rhTask]);
+  }, [bundle, effectiveHrEntries, rhExpert, rhTask]);
 
   const rhStats = useMemo(() => {
     const totalMonths = rhFiltered.reduce((acc, h) => acc + h.expertMonths, 0);
     const totalRemuneration = rhFiltered.reduce((acc, h) => acc + h.remunerationHt, 0);
-    const totalBudget = rhFiltered.reduce((acc, h) => acc + h.budgetHt, 0);
-    const avgRate = totalMonths > 0 ? Math.round(totalRemuneration / totalMonths) : 0;
+    const rawTotalBudget = rhFiltered.reduce((acc, h) => acc + h.budgetHt, 0);
+    const allTotalRem = effectiveHrEntries.reduce((acc, h) => acc + h.remunerationHt, 0);
+    const allTotalRawBudget = effectiveHrEntries.reduce((acc, h) => acc + h.budgetHt, 0);
+    const contractAmt = bundle?.project.contractAmount ?? 0;
+    // Prorate budget HT to contractAmount when stored budget used a stale fallback (e.g. 1.25x)
+    const shouldProrateBudget =
+      contractAmt > 0 &&
+      allTotalRem > 0 &&
+      (allTotalRawBudget === 0 || Math.abs(allTotalRawBudget - contractAmt) / contractAmt > 0.01);
 
-    // By Expert
+    const totalBudget = shouldProrateBudget
+      ? Math.round((totalRemuneration / allTotalRem) * contractAmt)
+      : rawTotalBudget;
+    const totalRateFallback =
+      rhFiltered.length > 0
+        ? Math.round(rhFiltered.reduce((acc, h) => acc + h.monthlyRate, 0) / rhFiltered.length)
+        : 0;
+    const avgRate = totalMonths > 0 ? Math.round(totalRemuneration / totalMonths) : totalRateFallback;
+
+    // By Expert (sorted by share descending to match reference dashboard)
     const expMap = new Map<
       string,
       { expertName: string; role: string; months: number; remuneration: number; rateSum: number; count: number }
@@ -471,14 +632,15 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
       cur.count += 1;
       expMap.set(h.expertName, cur);
     }
-    const byExpert = Array.from(expMap.values()).map((e) => ({
-      ...e,
-      avgRate: e.months > 0 ? Math.round(e.remuneration / e.months) : Math.round(e.rateSum / Math.max(e.count, 1)),
-      sharePct: totalMonths > 0 ? Math.round((e.months / totalMonths) * 1000) / 10 : 0,
-    }));
+    const byExpert = Array.from(expMap.values())
+      .map((e) => ({
+        ...e,
+        avgRate: e.months > 0 ? Math.round(e.remuneration / e.months) : Math.round(e.rateSum / Math.max(e.count, 1)),
+        sharePct: totalMonths > 0 ? Math.round((e.months / totalMonths) * 1000) / 10 : 0,
+      }))
+      .sort((a, b) => b.sharePct - a.sharePct || b.remuneration - a.remuneration);
 
-    // Task codes & Task summaries
-    const taskCodes = Array.from(new Set(rhFiltered.map((h) => h.taskCode || 'T1'))).sort();
+    // Task codes & Task summaries (sorted naturally by task code: P1, P2, P3...)
     const taskMap = new Map<
       string,
       { taskCode: string; taskTitle: string; months: number; remuneration: number; budget: number }
@@ -497,12 +659,26 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
       cur.budget += h.budgetHt;
       taskMap.set(key, cur);
     }
-    const byTask = Array.from(taskMap.values())
-      .map((t) => ({
+    const rawTasks = Array.from(taskMap.values()).sort((a, b) =>
+      a.taskCode.localeCompare(b.taskCode, 'fr', { numeric: true })
+    );
+    let runningBudget = 0;
+    const byTask = rawTasks.map((t, idx) => {
+      let taskBudget = t.budget;
+      if (shouldProrateBudget) {
+        if (idx === rawTasks.length - 1) {
+          taskBudget = Math.max(0, totalBudget - runningBudget);
+        } else {
+          taskBudget = Math.round((t.remuneration / allTotalRem) * contractAmt);
+          runningBudget += taskBudget;
+        }
+      }
+      return {
         ...t,
+        budget: taskBudget,
         sharePct: totalMonths > 0 ? Math.round((t.months / totalMonths) * 1000) / 10 : 0,
-      }))
-      .sort((a, b) => b.remuneration - a.remuneration);
+      };
+    });
 
     const uniqueExperts = Array.from(new Set(rhFiltered.map((h) => h.expertName)));
 
@@ -515,7 +691,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
       byTask,
       uniqueExperts,
     };
-  }, [rhFiltered]);
+  }, [bundle, effectiveHrEntries, rhFiltered]);
 
   if (!activeId || projects.length === 0) {
     return (
@@ -569,7 +745,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
   const p = bundle.project;
   const remainingAmount = Math.max(p.contractAmount - p.billedAmount, 0);
 
-  const phasesWithPenalty = bundle.phases.map((ph) => {
+  const phasesWithPenalty = effectivePhases.map((ph) => {
     const grossPct =
       typeof ph.grossPenaltyPct === 'number' && Number.isFinite(ph.grossPenaltyPct)
         ? ph.grossPenaltyPct
@@ -628,10 +804,30 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
   const hasExpiredQuotes = quotesComputed.some((q) => q.isExpired);
 
   const isTaskDelayed = (t: Task): boolean => {
+    if (t.status === 'Terminé' || t.status === "En attente d'OS" || t.progress >= 100) return false;
+    if (isConditionalMilestone(t)) return false;
     if (t.status === 'En retard' || t.status === 'Bloqué') return true;
-    if (t.status === 'Terminé' || t.progress >= 100) return false;
+    if (!t.endDate) return false;
     const endMs = Date.parse(t.endDate);
     return Number.isFinite(endMs) && endMs < todayUtcMs;
+  };
+
+  const isPhaseDelayed = (ph: (typeof effectivePhases)[number]): boolean => {
+    if (ph.status === 'En retard' || ph.status === 'Bloqué') return true;
+    if (ph.status === 'Terminé' || ph.status === "En attente d'OS" || ph.progress >= 100) return false;
+    if ((ph.delayDays ?? 0) > 0) return true;
+    const refEnd = ph.deliveryDate || ph.endDate;
+    if (!refEnd) return false;
+    const endMs = Date.parse(refEnd);
+    return Number.isFinite(endMs) && endMs < todayUtcMs;
+  };
+
+  const isDiamondTask = (t: Task): boolean => {
+    const hasAnyDate = Boolean(t.startDate || t.endDate);
+    if (!hasAnyDate) return false;
+    if (t.activityType === 'Jalon' || t.activityType === 'Livrable') return true;
+    if (/remise/i.test(t.description)) return true;
+    return Boolean(t.startDate && t.endDate && t.startDate === t.endDate);
   };
 
   const delayedActivitiesCount = ganttTasksFiltered.filter(isTaskDelayed).length;
@@ -640,14 +836,78 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
   const assignedTasksCount = new Set(bundle.assignments.map((a) => a.taskCode)).size || bundle.tasks.length;
   const phasesConcernedCount = bundle.phases.length;
 
-  const calcBarStyle = (sDate: string, eDate: string) => {
-    const startMs = Date.parse(sDate) || ganttTimeline.minMs;
-    const endMs = Math.max(Date.parse(eDate) || startMs + 86400000, startMs + 86400000);
+  const projectDelivery = getProjectDeliveryDisplay(p);
+  const phaseProgressSummary =
+    p.phaseProgressText?.trim() ||
+    (projectDelivery.isDelivered ? projectDelivery.label : `${p.progress}%`);
+
+  const calcBarStyle = (sDate: string, eDate: string): { left: string; width: string } | null => {
+    if (!sDate && !eDate) return null;
+    const startMs = Date.parse(sDate || eDate);
+    const endRawMs = Date.parse(eDate || sDate);
+    if (!Number.isFinite(startMs) && !Number.isFinite(endRawMs)) return null;
+    const sMs = Number.isFinite(startMs) ? startMs : endRawMs;
+    const eMs = Math.max(Number.isFinite(endRawMs) ? endRawMs : sMs + 86400000, sMs + 86400000);
     const total = Math.max(ganttTimeline.maxMs - ganttTimeline.minMs, 1);
-    const leftPct = Math.max(0, Math.min(98.5, ((startMs - ganttTimeline.minMs) / total) * 100));
-    const widthPct = Math.max(1.2, Math.min(100 - leftPct, ((endMs - startMs) / total) * 100));
+    const leftPct = Math.max(0, Math.min(98.5, ((sMs - ganttTimeline.minMs) / total) * 100));
+    const widthPct = Math.max(1.2, Math.min(100 - leftPct, ((eMs - sMs) / total) * 100));
     return { left: `${leftPct}%`, width: `${widthPct}%` };
   };
+
+  const calcPointPct = (isoDate: string): number | null => {
+    if (!isoDate) return null;
+    const ms = Date.parse(isoDate);
+    if (!Number.isFinite(ms)) return null;
+    const total = Math.max(ganttTimeline.maxMs - ganttTimeline.minMs, 1);
+    return Math.max(0.5, Math.min(99.5, ((ms - ganttTimeline.minMs) / total) * 100));
+  };
+
+  const trackingRuleTasks = effectiveTasks.filter((t) => {
+    if (!matchesPhaseSelection(t.phaseCode, t.code, ganttPhase, allTasksDefaultedToFirstPhase)) return false;
+    return Boolean(
+      (t.trackingRule && t.trackingRule.trim() !== '') ||
+        t.activityType === 'Jalon' ||
+        t.activityType === 'Validation' ||
+        t.activityType === 'Livrable' ||
+        /remise|recevabilit|rapport provisoire|s[eé]minaire/i.test(t.description)
+    );
+  });
+
+  const trackingRuleTableTitle = (() => {
+    if (ganttPhase !== 'ALL') {
+      const short = extractShortPhaseToken(ganttPhase);
+      return `Règles de suivi des jalons ${/^\d+$/.test(short) ? `P${short}` : short.toUpperCase()}`;
+    }
+    const phaseTokens = Array.from(
+      new Set(
+        trackingRuleTasks
+          .map((t) => extractShortPhaseToken(t.phaseCode || extractTaskPhaseCandidates(t.code)[0] || ''))
+          .filter(Boolean)
+      )
+    );
+    if (phaseTokens.length === 1) {
+      const tok = phaseTokens[0];
+      return `Règles de suivi des jalons ${/^\d+$/.test(tok) ? `P${tok}` : tok.toUpperCase()}`;
+    }
+    return 'Règles de suivi des jalons';
+  })();
+
+  const isPhaseDelivered = (ph: { deliveryDate?: string; deliveryStatus?: string; status?: string }): boolean => {
+    const ds = (ph.deliveryStatus || '').trim();
+    if (/non\s*remis|pas\s*remis/i.test(ds)) return false;
+    if (/\bremis\b/i.test(ds)) return true;
+    if (ph.deliveryDate && /^\d{4}-\d{2}-\d{2}/.test(ph.deliveryDate)) {
+      const ms = Date.parse(ph.deliveryDate);
+      return Number.isFinite(ms) && ms <= todayUtcMs;
+    }
+    return ph.status === 'Terminé';
+  };
+
+  const dgAwaitingOsCount = effectivePhases.filter(
+    (ph) => ph.status === "En attente d'OS" || (!ph.startDate && !ph.serviceOrderDate)
+  ).length;
+  const dgActivePhasesCount = Math.max(0, effectivePhases.length - dgAwaitingOsCount);
+  const dgDeliveredCount = effectivePhases.filter(isPhaseDelivered).length;
 
   return (
     <div className="space-y-4">
@@ -915,6 +1175,8 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                       <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Nombre de phases</th>
                       <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Phase en cours</th>
                       <th className="px-3 py-2.5 text-left font-bold whitespace-nowrap">Statut phase courante</th>
+                      <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Avancement global</th>
+                      <th className="px-3 py-2.5 text-left font-bold min-w-[180px]">Avancement de la phase</th>
                       <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Montant contractuel total HT</th>
                       <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Montant facturé total</th>
                       <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Reste à facturer</th>
@@ -927,7 +1189,9 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                       <td className="px-3 py-2.5 text-slate-700">{p.client}</td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums">{bundle.phases.length}</td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums">{p.currentPhaseNumber}</td>
-                      <td className="px-3 py-2.5 text-slate-700">{p.currentPhaseStatus}</td>
+                      <td className="px-3 py-2.5 text-slate-700 whitespace-nowrap">{p.currentPhaseStatus}</td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">{p.progress}%</td>
+                      <td className="px-3 py-2.5 text-slate-800">{phaseProgressSummary}</td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                         {formatCurrency(p.contractAmount, p.currency)}
                       </td>
@@ -944,7 +1208,9 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums">{bundle.phases.length}</td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums">{p.currentPhaseNumber}</td>
-                      <td className="px-3 py-2.5">{p.currentPhaseStatus}</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">{p.currentPhaseStatus}</td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">{p.progress}%</td>
+                      <td className="px-3 py-2.5">{phaseProgressSummary}</td>
                       <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                         {formatCurrency(p.contractAmount, p.currency)}
                       </td>
@@ -969,12 +1235,12 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-800">
-                      <th className="px-3 py-2.5 text-left font-bold">Phase</th>
+                      <th className="px-3 py-2.5 text-left font-bold min-w-[190px]">Phase</th>
+                      <th className="px-3 py-2.5 text-left font-bold min-w-[200px]">Livrable</th>
                       <th className="px-3 py-2.5 text-left font-bold whitespace-nowrap">Statut</th>
+                      <th className="px-3 py-2.5 text-left font-bold whitespace-nowrap">Avancement phase</th>
                       <th className="px-3 py-2.5 text-left font-bold whitespace-nowrap">Début</th>
                       <th className="px-3 py-2.5 text-left font-bold whitespace-nowrap">Fin</th>
-                      <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Avancement</th>
-                      <th className="px-3 py-2.5 text-right font-bold whitespace-nowrap">Retard phase (j)</th>
                       <th className="px-3 py-2.5 text-left font-bold min-w-[155px]">
                         Dépassement plafond pénalité (5 % par phase)
                       </th>
@@ -982,51 +1248,57 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {phasesWithPenalty.map((ph, idx) => (
-                      <tr key={idx} className="hover:bg-slate-50">
-                        <td className="px-3 py-2 text-slate-800 font-medium">
-                          {/^phase\b/i.test(ph.title) || ph.title.startsWith(ph.code)
-                            ? ph.title
-                            : `${ph.code} : ${ph.title}`}
-                        </td>
-                        <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{ph.status}</td>
-                        <td className="px-3 py-2 font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                          {formatDateFr(ph.startDate)}
-                        </td>
-                        <td className="px-3 py-2 font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                          {formatDateFr(ph.endDate)}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums">{ph.progress}%</td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums">
-                          {Number.isInteger(ph.delayDays) ? ph.delayDays : ph.delayDays.toFixed(2)}
-                        </td>
-                        <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{ph.capLabel}</td>
-                        <td
-                          className={`px-3 py-2 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
-                            ph.isExceeded || ph.grossPct > 5
-                              ? 'bg-red-400/80 text-slate-950'
-                              : 'bg-[#84CC16]/85 text-slate-950'
-                          }`}
-                        >
-                          {Number.isInteger(ph.grossPct) ? `${ph.grossPct} %` : `${ph.grossPct.toFixed(1)} %`}
-                        </td>
-                      </tr>
-                    ))}
+                    {phasesWithPenalty.map((ph, idx) => {
+                      const awaitingOs = ph.status === "En attente d'OS" || (!ph.startDate && !ph.serviceOrderDate);
+                      const displayStart = awaitingOs ? '' : ph.startDate || ph.serviceOrderDate || '';
+                      const displayEnd = awaitingOs ? '' : ph.deliveryDate || ph.endDate || '';
+                      const phaseProgDisplay = awaitingOs
+                        ? ph.phaseProgressText?.trim() || "En attente de l'OS"
+                        : ph.phaseProgressText?.trim() || `${ph.progress}%`;
+                      return (
+                        <tr key={idx} className={idx % 2 === 1 ? 'bg-slate-50/70 hover:bg-slate-100/70' : 'hover:bg-slate-50'}>
+                          <td className="px-3 py-2.5 text-slate-800 font-medium">
+                            {/^phase\b/i.test(ph.title) || ph.title.startsWith(ph.code)
+                              ? ph.title
+                              : `${ph.code} : ${ph.title}`}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-700">
+                            {ph.deliverable || '—'}
+                          </td>
+                          <td
+                            className={`px-3 py-2.5 whitespace-nowrap ${
+                              awaitingOs ? 'text-amber-700 font-medium' : 'text-slate-700'
+                            }`}
+                          >
+                            {awaitingOs ? "En attente d'OS" : ph.status}
+                          </td>
+                          <td
+                            className={`px-3 py-2.5 whitespace-nowrap ${
+                              awaitingOs ? 'text-slate-600' : 'font-mono tabular-nums text-slate-700'
+                            }`}
+                          >
+                            {phaseProgDisplay}
+                          </td>
+                          <td className="px-3 py-2.5 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                            {displayStart ? formatDateFr(displayStart) : ''}
+                          </td>
+                          <td className="px-3 py-2.5 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                            {displayEnd ? formatDateFr(displayEnd) : ''}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-700 whitespace-nowrap">{ph.capLabel}</td>
+                          <td
+                            className={`px-3 py-2.5 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
+                              ph.isExceeded || ph.grossPct > 5
+                                ? 'bg-red-400/80 text-slate-950'
+                                : 'bg-[#84CC16]/85 text-slate-950'
+                            }`}
+                          >
+                            {Number.isInteger(ph.grossPct) ? `${ph.grossPct} %` : `${ph.grossPct.toFixed(1)} %`}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
-                  <tfoot>
-                    <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-900">
-                      <td className="px-3 py-2.5" colSpan={5}>
-                        Total
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                        {(() => {
-                          const totalDelay = phasesWithPenalty.reduce((s, ph) => s + ph.delayDays, 0);
-                          return Number.isInteger(totalDelay) ? totalDelay : totalDelay.toFixed(2);
-                        })()}
-                      </td>
-                      <td className="px-3 py-2.5" colSpan={2} />
-                    </tr>
-                  </tfoot>
                 </table>
               </div>
             </section>
@@ -1035,64 +1307,38 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* PAGE 2: GANTT (projet_timeline_9a0fd1af.png)                          */}
+      {/* PAGE 2: GANTT (Vue DG & Vue Chef de projet)                           */}
       {/* ===================================================================== */}
       {page === 'gantt' && (
         <div className="space-y-4">
-          {/* Top 4-card Filter & KPI strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <label htmlFor="gantt-phase-filter" className="block text-xs font-bold text-[#0A5C2B] mb-2">
-                Filtre phase
-              </label>
-              <select
-                id="gantt-phase-filter"
-                value={ganttPhase}
-                onChange={(e) => setGanttPhase(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+          {/* View Mode Switcher: Vue DG vs Vue Chef de projet */}
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-4 py-2.5">
+            <div className="text-xs font-semibold text-[#00346A]">
+              Mode d&apos;affichage du planning
+            </div>
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setGanttViewMode('dg')}
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  ganttViewMode === 'dg'
+                    ? 'bg-[#004890] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-[#00346A]'
+                }`}
               >
-                <option value="ALL">Tout</option>
-                {phaseFilterOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <label htmlFor="gantt-type-filter" className="block text-xs font-bold text-[#0A5C2B] mb-2">
-                Filtre type
-              </label>
-              <select
-                id="gantt-type-filter"
-                value={ganttType}
-                onChange={(e) => setGanttType(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                Vue DG
+              </button>
+              <button
+                type="button"
+                onClick={() => setGanttViewMode('pm')}
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  ganttViewMode === 'pm'
+                    ? 'bg-[#0A5C2B] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-[#0A5C2B]'
+                }`}
               >
-                <option value="ALL">Tout</option>
-                <option value="Phase">Phase</option>
-                <option value="Tâche">Tâche</option>
-                <option value="Jalon">Jalon</option>
-                <option value="Validation">Validation</option>
-                <option value="Livrable">Livrable</option>
-              </select>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
-              <div className="text-xs font-bold text-[#0A5C2B] pb-2 border-b border-slate-100">
-                Activités en retard
-              </div>
-              <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-                {delayedActivitiesCount > 0 ? delayedActivitiesCount : '--'}
-              </div>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
-              <div className="text-xs font-bold text-[#0A5C2B] pb-2 border-b border-slate-100">
-                Avancement global
-              </div>
-              <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">{p.progress}%</div>
+                Vue Chef de projet
+              </button>
             </div>
           </div>
 
@@ -1108,6 +1354,10 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                 <span>Activité en retard</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rotate-45 bg-[#0A5C2B] border border-white shadow-xs inline-block" />
+                <span>Date de remise (losange)</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
                 <span className="w-0.5 h-3.5 bg-red-600 inline-block" />
                 <span className="text-red-700 font-semibold">Temps actuel ({todayFrLabel})</span>
               </span>
@@ -1119,190 +1369,601 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
             )}
           </div>
 
-          {/* Gantt des phases */}
-          <section className="bg-white border border-slate-200 rounded-xl p-5">
-            <h3 className="text-xs font-bold text-[#0A5C2B] text-center mb-4">Gantt des phases</h3>
-            <div className="overflow-x-auto">
-              <div className="min-w-[760px]">
-                {/* Timeline Headers */}
-                <div className="grid grid-cols-[290px_1fr] border-b border-slate-200 pb-2 text-xs text-slate-600">
-                  <div className="font-semibold pr-3">Phase</div>
-                  <div className="relative flex">
-                    {ganttTimeline.ticks.map((tk) => (
-                      <div
-                        key={tk.key}
-                        className="border-l border-slate-200 text-center font-mono text-[11px] truncate px-0.5"
-                        style={{ width: `${tk.widthPct}%` }}
-                      >
-                        {tk.label}
-                      </div>
-                    ))}
-                    {ganttTimeline.isTodayInRange && (
-                      <div
-                        className="absolute -top-2 -translate-x-1/2 px-1.5 py-0.5 bg-red-600 text-white text-[9px] font-semibold rounded-xs whitespace-nowrap pointer-events-none z-20"
-                        style={{ left: `${ganttTimeline.todayPct}%` }}
-                      >
-                        Aujourd&apos;hui
-                      </div>
-                    )}
+          {/* ---------------- VUE DG : Phases & leur livrable ---------------- */}
+          {ganttViewMode === 'dg' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+                  <div className="text-xs font-bold text-[#0A5C2B] pb-2 border-b border-slate-100">
+                    Phases démarrées (OS reçu)
+                  </div>
+                  <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+                    {dgActivePhasesCount}
                   </div>
                 </div>
-
-                {/* Phase Bars with continuous vertical red current-time line */}
-                <div className="relative">
-                  {ganttTimeline.isTodayInRange && (
-                    <div className="grid grid-cols-[290px_1fr] absolute inset-0 pointer-events-none z-20">
-                      <div />
-                      <div className="relative h-full">
-                        <div
-                          title={`Temps actuel : ${todayFrLabel}`}
-                          className="absolute top-0 bottom-0 w-[2px] bg-red-600"
-                          style={{ left: `${ganttTimeline.todayPct}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="divide-y divide-slate-100">
-                    {ganttPhasesFiltered.map((ph, idx) => {
-                      const bar = calcBarStyle(ph.startDate, ph.endDate);
-                      const progPct = Math.max(0, Math.min(100, ph.progress));
-                      return (
-                        <div key={idx} className="grid grid-cols-[290px_1fr] items-center py-2 text-xs">
-                          <div className="pr-3 truncate text-slate-800" title={`${ph.code} : ${ph.title}`}>
-                            {ph.code} : {ph.title}
-                          </div>
-                          <div className="relative h-5 bg-slate-50/70">
-                            {/* Vertical period grid lines */}
-                            <div className="absolute inset-0 flex pointer-events-none">
-                              {ganttTimeline.ticks.map((tk) => (
-                                <div
-                                  key={tk.key}
-                                  className="border-l border-slate-200/70 h-full"
-                                  style={{ width: `${tk.widthPct}%` }}
-                                />
-                              ))}
-                            </div>
-                            <div
-                              title={`${ph.code} (${formatDateFr(ph.startDate)} → ${formatDateFr(ph.endDate)}) — ${ph.progress}%`}
-                              className="absolute top-0.5 bottom-0.5 bg-[#3E7E16] rounded-xs overflow-hidden transition-all"
-                              style={bar}
-                            >
-                              {progPct > 0 && (
-                                <div className="h-full bg-[#6BB832]" style={{ width: `${progPct}%` }} />
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
+                <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+                  <div className="text-xs font-bold text-[#0A5C2B] pb-2 border-b border-slate-100">
+                    En attente d&apos;OS
+                  </div>
+                  <div className="mt-2 font-mono text-2xl font-semibold text-amber-700 tabular-nums">
+                    {dgAwaitingOsCount}
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+                  <div className="text-xs font-bold text-[#0A5C2B] pb-2 border-b border-slate-100">
+                    Livrables remis
+                  </div>
+                  <div className="mt-2 font-mono text-2xl font-semibold text-[#0A5C2B] tabular-nums">
+                    {dgDeliveredCount}
+                  </div>
+                </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+                  <div className="text-xs font-bold text-[#0A5C2B] pb-2 border-b border-slate-100">
+                    Avancement global
+                  </div>
+                  <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+                    {p.progress}%
                   </div>
                 </div>
               </div>
-            </div>
-          </section>
 
-          {/* Gantt détaillé : tâches, jalons, validations et livrables */}
-          <section className="bg-white border border-slate-200 rounded-xl p-5">
-            <h3 className="text-xs font-bold text-[#0A5C2B] text-center mb-4">
-              Gantt détaillé : tâches, jalons, validations et livrables
-            </h3>
-            <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
-              <div className="min-w-[760px]">
-                <div className="grid grid-cols-[290px_1fr] border-b border-slate-200 pb-2 text-xs text-slate-600 sticky top-0 bg-white z-30">
-                  <div className="font-semibold pr-3">Étiquette</div>
-                  <div className="relative flex">
-                    {ganttTimeline.ticks.map((tk) => (
-                      <div
-                        key={tk.key}
-                        className="border-l border-slate-200 text-center font-mono text-[11px] truncate px-0.5"
-                        style={{ width: `${tk.widthPct}%` }}
-                      >
-                        {tk.label}
-                      </div>
-                    ))}
-                    {ganttTimeline.isTodayInRange && (
-                      <div
-                        className="absolute -top-1 -translate-x-1/2 px-1.5 py-0.5 bg-red-600 text-white text-[9px] font-semibold rounded-xs whitespace-nowrap pointer-events-none"
-                        style={{ left: `${ganttTimeline.todayPct}%` }}
-                      >
-                        {todayFrLabel}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="relative">
-                  {ganttTimeline.isTodayInRange && (
-                    <div className="grid grid-cols-[290px_1fr] absolute inset-0 pointer-events-none z-20">
-                      <div />
-                      <div className="relative h-full">
-                        <div
-                          title={`Temps actuel : ${todayFrLabel}`}
-                          className="absolute top-0 bottom-0 w-[2px] bg-red-600"
-                          style={{ left: `${ganttTimeline.todayPct}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="divide-y divide-slate-100">
-                    {ganttTasksFiltered.map((t, idx) => {
-                      const bar = calcBarStyle(t.startDate, t.endDate);
-                      const delayed = isTaskDelayed(t);
-                      const progPct = Math.max(0, Math.min(100, t.progress));
-                      return (
-                        <div key={idx} className="grid grid-cols-[290px_1fr] items-center py-2 text-xs">
+              <section className="bg-white border border-slate-200 rounded-xl p-5">
+                <h3 className="text-xs font-bold text-[#0A5C2B] text-center mb-1">
+                  Vue DG — Phases et livrables contractuels
+                </h3>
+                <p className="text-[11px] text-slate-500 text-center mb-4">
+                  Hiérarchie Phase / Livrable : chaque livrable est affiché directement sous sa phase avec son losange de date de remise.
+                </p>
+                <div className="overflow-x-auto">
+                  <div className="min-w-[920px]">
+                    <div className="grid grid-cols-[320px_185px_95px_1fr] border-b border-slate-200 pb-2 text-xs text-slate-600 items-end">
+                      <div className="font-semibold pr-3">Phase / Livrable</div>
+                      <div className="font-semibold pr-3">Statut</div>
+                      <div className="font-semibold pr-2 text-center">Date</div>
+                      <div className="relative flex">
+                        {ganttTimeline.ticks.map((tk) => (
                           <div
-                            className={`pr-3 truncate ${delayed ? 'text-red-700 font-medium' : 'text-slate-800'}`}
-                            title={`${t.code} – ${t.description} (${t.activityType}) — ${t.status} (${t.progress}%)`}
+                            key={tk.key}
+                            className="border-l border-slate-200 text-center font-mono text-[11px] truncate px-0.5"
+                            style={{ width: `${tk.widthPct}%` }}
                           >
-                            {t.description.startsWith(t.code) ? (
-                              t.description
-                            ) : (
-                              <>
-                                <span className="font-mono text-slate-500 mr-1">{t.code}</span>– {t.description}
-                              </>
-                            )}
+                            {tk.label}
                           </div>
-                          <div className="relative h-4 bg-slate-50/70">
-                            <div className="absolute inset-0 flex pointer-events-none">
-                              {ganttTimeline.ticks.map((tk) => (
-                                <div
-                                  key={tk.key}
-                                  className="border-l border-slate-200/70 h-full"
-                                  style={{ width: `${tk.widthPct}%` }}
-                                />
-                              ))}
-                            </div>
+                        ))}
+                        {ganttTimeline.isTodayInRange && (
+                          <div
+                            className="absolute -top-5 -translate-x-1/2 px-1.5 py-0.5 bg-red-600 text-white text-[9px] font-semibold rounded-xs whitespace-nowrap pointer-events-none z-20"
+                            style={{ left: `${ganttTimeline.todayPct}%` }}
+                          >
+                            Aujourd&apos;hui
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="relative">
+                      {ganttTimeline.isTodayInRange && (
+                        <div className="grid grid-cols-[320px_185px_95px_1fr] absolute inset-0 pointer-events-none z-20">
+                          <div />
+                          <div />
+                          <div />
+                          <div className="relative h-full">
                             <div
-                              title={`${t.code} [${t.activityType}] (${formatDateFr(t.startDate)} → ${formatDateFr(t.endDate)}) — ${delayed ? 'En retard' : t.status} (${t.progress}%)`}
-                              className={`absolute top-0.5 bottom-0.5 rounded-xs overflow-hidden ${
-                                delayed ? 'bg-red-600' : 'bg-[#3E7E16]'
-                              }`}
-                              style={bar}
-                            >
-                              {progPct > 0 && (
-                                <div
-                                  className={`h-full ${delayed ? 'bg-red-400' : 'bg-[#6BB832]'}`}
-                                  style={{ width: `${progPct}%` }}
-                                />
-                              )}
-                            </div>
+                              title={`Temps actuel : ${todayFrLabel}`}
+                              className="absolute top-0 bottom-0 w-[2px] bg-red-600"
+                              style={{ left: `${ganttTimeline.todayPct}%` }}
+                            />
                           </div>
                         </div>
-                      );
-                    })}
-                    {ganttTasksFiltered.length === 0 && (
-                      <div className="py-8 text-center text-xs text-slate-500">
-                        Aucune activité ne correspond aux filtres sélectionnés.
+                      )}
+
+                      <div>
+                        {effectivePhases.map((ph, idx) => {
+                          const awaitingOs = ph.status === "En attente d'OS" || (!ph.startDate && !ph.serviceOrderDate);
+                          const startRef = awaitingOs ? '' : ph.startDate || ph.serviceOrderDate || '';
+                          const endRef = awaitingOs ? '' : ph.deliveryDate || ph.endDate || '';
+                          const bar = awaitingOs ? null : calcBarStyle(startRef, endRef);
+                          const deliveryIso = ph.deliveryDate || (awaitingOs ? '' : ph.endDate || ph.contractualDeliveryDate || '');
+                          const diamondPct = calcPointPct(deliveryIso);
+                          const delayed = isPhaseDelayed(ph);
+                          const isDelivered = isPhaseDelivered(ph);
+                          const progPct = Math.max(0, Math.min(100, ph.progress));
+                          const phaseLabel =
+                            /^phase\b/i.test(ph.title) || ph.title.startsWith(ph.code)
+                              ? ph.title
+                              : `${ph.code} : ${ph.title}`;
+                          const deliverableLabel = ph.deliverable || `Livrable ${ph.code}`;
+                          const deliverableStatusText = awaitingOs
+                            ? "En attente d'OS"
+                            : ph.deliveryStatus?.trim()
+                              ? ph.deliveryStatus.trim()
+                              : isDelivered
+                                ? 'Remis'
+                                : delayed
+                                  ? 'En retard'
+                                  : ph.status || 'Planifié';
+                          return (
+                            <React.Fragment key={idx}>
+                              {/* Parent Row: Phase */}
+                              <div className="grid grid-cols-[320px_185px_95px_1fr] items-center py-2.5 text-xs bg-slate-50/75 border-t border-slate-200 first:border-t-0">
+                                <div className="pr-3 font-semibold text-[#00346A] flex items-start gap-2" title={phaseLabel}>
+                                  <span className="mt-1.5 w-2 h-2 rounded-xs bg-[#004890] shrink-0" />
+                                  <span className="leading-snug">{phaseLabel}</span>
+                                </div>
+                                <div
+                                  className={`pr-3 text-[11px] font-medium leading-snug ${
+                                    awaitingOs
+                                      ? 'text-amber-700'
+                                      : delayed
+                                        ? 'text-red-700 font-semibold'
+                                        : 'text-slate-800'
+                                  }`}
+                                >
+                                  {awaitingOs ? "En attente d'OS" : ph.status}
+                                </div>
+                                <div className="pr-2 font-mono text-[11px] tabular-nums text-center text-slate-600 whitespace-nowrap">
+                                  {endRef ? formatDateFr(endRef) : '—'}
+                                </div>
+                                <div className="relative h-6">
+                                  <div className="absolute inset-0 flex pointer-events-none">
+                                    {ganttTimeline.ticks.map((tk) => (
+                                      <div
+                                        key={tk.key}
+                                        className="border-l border-slate-200/70 h-full"
+                                        style={{ width: `${tk.widthPct}%` }}
+                                      />
+                                    ))}
+                                  </div>
+                                  {bar && (
+                                    <div
+                                      title={`${phaseLabel} (${formatDateFr(startRef)} → ${formatDateFr(endRef)}) — ${ph.progress}%`}
+                                      className={`absolute top-1 bottom-1 rounded-xs overflow-hidden transition-all ${
+                                        delayed ? 'bg-red-600' : 'bg-[#3E7E16]'
+                                      }`}
+                                      style={bar}
+                                    >
+                                      {progPct > 0 && (
+                                        <div
+                                          className={`h-full ${delayed ? 'bg-red-400' : 'bg-[#6BB832]'}`}
+                                          style={{ width: `${progPct}%` }}
+                                        />
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Child Row: Livrable indented directly underneath Phase */}
+                              <div className="grid grid-cols-[320px_185px_95px_1fr] items-center py-2 text-xs bg-white border-t border-slate-100">
+                                <div className="pr-3 pl-5 flex items-center gap-2 text-slate-600" title={deliverableLabel}>
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-3 h-3 border-l-2 border-b-2 border-slate-300 rounded-bl-xs -mt-1.5 shrink-0"
+                                  />
+                                  <span
+                                    aria-hidden="true"
+                                    className={`w-2 h-2 rotate-45 shrink-0 ${
+                                      awaitingOs
+                                        ? 'bg-slate-300'
+                                        : delayed
+                                          ? 'bg-red-600'
+                                          : isDelivered
+                                            ? 'bg-[#0A5C2B]'
+                                            : 'bg-[#004890]'
+                                    }`}
+                                  />
+                                  <span className="text-[11px] leading-snug">{deliverableLabel}</span>
+                                </div>
+                                <div
+                                  className={`pr-3 text-[11px] leading-snug ${
+                                    awaitingOs
+                                      ? 'text-amber-700'
+                                      : isDelivered
+                                        ? 'text-[#0A5C2B] font-medium'
+                                        : delayed
+                                          ? 'text-red-700 font-semibold'
+                                          : 'text-slate-600'
+                                  }`}
+                                >
+                                  {deliverableStatusText}
+                                </div>
+                                <div className="pr-2 font-mono text-[11px] tabular-nums text-center text-slate-700 whitespace-nowrap">
+                                  {deliveryIso ? formatDateFr(deliveryIso) : '—'}
+                                </div>
+                                <div className="relative h-5">
+                                  <div className="absolute inset-0 flex pointer-events-none">
+                                    {ganttTimeline.ticks.map((tk) => (
+                                      <div
+                                        key={tk.key}
+                                        className="border-l border-slate-200/70 h-full"
+                                        style={{ width: `${tk.widthPct}%` }}
+                                      />
+                                    ))}
+                                  </div>
+                                  {diamondPct !== null && (
+                                    <div
+                                      title={`${deliverableLabel} — Date de remise : ${formatDateFr(deliveryIso)}${ph.deliveryStatus ? ` (${ph.deliveryStatus})` : ''}`}
+                                      className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rotate-45 border-2 border-white shadow-xs z-10 ${
+                                        delayed
+                                          ? 'bg-red-600'
+                                          : isDelivered
+                                            ? 'bg-[#0A5C2B]'
+                                            : 'bg-[#004890]'
+                                      }`}
+                                      style={{ left: `${diamondPct}%` }}
+                                    />
+                                  )}
+                                </div>
+                              </div>
+                            </React.Fragment>
+                          );
+                        })}
                       </div>
-                    )}
+                    </div>
                   </div>
                 </div>
-              </div>
+              </section>
             </div>
-          </section>
+          )}
+
+          {/* ---------------- VUE CHEF DE PROJET : Gantt complet + Règles jalons ---------------- */}
+          {ganttViewMode === 'pm' && (
+            <div className="space-y-4">
+              {/* Top 4-card Filter & KPI strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-4">
+                  <label htmlFor="gantt-phase-filter" className="block text-xs font-bold text-[#0A5C2B] mb-2">
+                    Filtre phase
+                  </label>
+                  <select
+                    id="gantt-phase-filter"
+                    value={ganttPhase}
+                    onChange={(e) => setGanttPhase(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                  >
+                    <option value="ALL">Tout</option>
+                    {phaseFilterOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-4">
+                  <label htmlFor="gantt-type-filter" className="block text-xs font-bold text-[#0A5C2B] mb-2">
+                    Filtre type
+                  </label>
+                  <select
+                    id="gantt-type-filter"
+                    value={ganttType}
+                    onChange={(e) => setGanttType(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                  >
+                    <option value="ALL">Tout</option>
+                    <option value="Phase">Phase</option>
+                    <option value="Tâche">Tâche</option>
+                    <option value="Jalon">Jalon</option>
+                    <option value="Validation">Validation</option>
+                    <option value="Livrable">Livrable</option>
+                  </select>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+                  <div className="text-xs font-bold text-[#0A5C2B] pb-2 border-b border-slate-100">
+                    Activités en retard
+                  </div>
+                  <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+                    {delayedActivitiesCount > 0 ? delayedActivitiesCount : '--'}
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+                  <div className="text-xs font-bold text-[#0A5C2B] pb-2 border-b border-slate-100">
+                    Avancement global
+                  </div>
+                  <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">{p.progress}%</div>
+                </div>
+              </div>
+
+              {/* Gantt des phases */}
+              <section className="bg-white border border-slate-200 rounded-xl p-5">
+                <h3 className="text-xs font-bold text-[#0A5C2B] text-center mb-4">Gantt des phases</h3>
+                <div className="overflow-x-auto">
+                  <div className="min-w-[760px]">
+                    {/* Timeline Headers */}
+                    <div className="grid grid-cols-[290px_1fr] border-b border-slate-200 pb-2 text-xs text-slate-600">
+                      <div className="font-semibold pr-3">Phase</div>
+                      <div className="relative flex">
+                        {ganttTimeline.ticks.map((tk) => (
+                          <div
+                            key={tk.key}
+                            className="border-l border-slate-200 text-center font-mono text-[11px] truncate px-0.5"
+                            style={{ width: `${tk.widthPct}%` }}
+                          >
+                            {tk.label}
+                          </div>
+                        ))}
+                        {ganttTimeline.isTodayInRange && (
+                          <div
+                            className="absolute -top-2 -translate-x-1/2 px-1.5 py-0.5 bg-red-600 text-white text-[9px] font-semibold rounded-xs whitespace-nowrap pointer-events-none z-20"
+                            style={{ left: `${ganttTimeline.todayPct}%` }}
+                          >
+                            Aujourd&apos;hui
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Phase Bars with continuous vertical red current-time line */}
+                    <div className="relative">
+                      {ganttTimeline.isTodayInRange && (
+                        <div className="grid grid-cols-[290px_1fr] absolute inset-0 pointer-events-none z-20">
+                          <div />
+                          <div className="relative h-full">
+                            <div
+                              title={`Temps actuel : ${todayFrLabel}`}
+                              className="absolute top-0 bottom-0 w-[2px] bg-red-600"
+                              style={{ left: `${ganttTimeline.todayPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="divide-y divide-slate-100">
+                        {ganttPhasesFiltered.map((ph, idx) => {
+                          const awaitingOs = ph.status === "En attente d'OS" || (!ph.startDate && !ph.serviceOrderDate);
+                          const startRef = awaitingOs ? '' : ph.startDate || ph.serviceOrderDate || '';
+                          const endRef = awaitingOs ? '' : ph.deliveryDate || ph.endDate || '';
+                          const bar = awaitingOs ? null : calcBarStyle(startRef, endRef);
+                          const deliveryIso = ph.deliveryDate || (awaitingOs ? '' : ph.endDate || '');
+                          const diamondPct = calcPointPct(deliveryIso);
+                          const delayed = isPhaseDelayed(ph);
+                          const isDelivered = isPhaseDelivered(ph);
+                          const progPct = Math.max(0, Math.min(100, ph.progress));
+                          const phaseLabel =
+                            /^phase\b/i.test(ph.title) || ph.title.startsWith(ph.code)
+                              ? ph.title
+                              : `${ph.code} : ${ph.title}`;
+                          return (
+                            <div key={idx} className="grid grid-cols-[290px_1fr] items-center py-2 text-xs">
+                              <div
+                                className={`pr-3 truncate ${awaitingOs ? 'text-amber-700' : 'text-slate-800'}`}
+                                title={awaitingOs ? `${phaseLabel} — En attente d'OS` : phaseLabel}
+                              >
+                                {phaseLabel}
+                              </div>
+                              <div className="relative h-5 bg-slate-50/70">
+                                {/* Vertical period grid lines */}
+                                <div className="absolute inset-0 flex pointer-events-none">
+                                  {ganttTimeline.ticks.map((tk) => (
+                                    <div
+                                      key={tk.key}
+                                      className="border-l border-slate-200/70 h-full"
+                                      style={{ width: `${tk.widthPct}%` }}
+                                    />
+                                  ))}
+                                </div>
+                                {bar && (
+                                  <div
+                                    title={`${phaseLabel} (${formatDateFr(startRef)} → ${formatDateFr(endRef)}) — ${ph.progress}%`}
+                                    className={`absolute top-0.5 bottom-0.5 rounded-xs overflow-hidden transition-all ${
+                                      delayed ? 'bg-red-600' : 'bg-[#3E7E16]'
+                                    }`}
+                                    style={bar}
+                                  >
+                                    {progPct > 0 && (
+                                      <div
+                                        className={`h-full ${delayed ? 'bg-red-400' : 'bg-[#6BB832]'}`}
+                                        style={{ width: `${progPct}%` }}
+                                      />
+                                    )}
+                                  </div>
+                                )}
+                                {diamondPct !== null && (
+                                  <div
+                                    title={`Date de remise : ${formatDateFr(deliveryIso)}${ph.deliveryStatus ? ` (${ph.deliveryStatus})` : ''}`}
+                                    className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rotate-45 border border-white shadow-xs z-10 ${
+                                      delayed
+                                        ? 'bg-red-600'
+                                        : isDelivered
+                                          ? 'bg-[#0A5C2B]'
+                                          : 'bg-[#004890]'
+                                    }`}
+                                    style={{ left: `${diamondPct}%` }}
+                                  />
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Gantt détaillé : tâches, jalons, validations et livrables */}
+              <section className="bg-white border border-slate-200 rounded-xl p-5">
+                <h3 className="text-xs font-bold text-[#0A5C2B] text-center mb-4">
+                  Gantt détaillé : tâches, jalons, validations et livrables
+                </h3>
+                <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
+                  <div className="min-w-[760px]">
+                    <div className="grid grid-cols-[290px_1fr] border-b border-slate-200 pb-2 text-xs text-slate-600 sticky top-0 bg-white z-30">
+                      <div className="font-semibold pr-3">Étiquette</div>
+                      <div className="relative flex">
+                        {ganttTimeline.ticks.map((tk) => (
+                          <div
+                            key={tk.key}
+                            className="border-l border-slate-200 text-center font-mono text-[11px] truncate px-0.5"
+                            style={{ width: `${tk.widthPct}%` }}
+                          >
+                            {tk.label}
+                          </div>
+                        ))}
+                        {ganttTimeline.isTodayInRange && (
+                          <div
+                            className="absolute -top-1 -translate-x-1/2 px-1.5 py-0.5 bg-red-600 text-white text-[9px] font-semibold rounded-xs whitespace-nowrap pointer-events-none"
+                            style={{ left: `${ganttTimeline.todayPct}%` }}
+                          >
+                            {todayFrLabel}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="relative">
+                      {ganttTimeline.isTodayInRange && (
+                        <div className="grid grid-cols-[290px_1fr] absolute inset-0 pointer-events-none z-20">
+                          <div />
+                          <div className="relative h-full">
+                            <div
+                              title={`Temps actuel : ${todayFrLabel}`}
+                              className="absolute top-0 bottom-0 w-[2px] bg-red-600"
+                              style={{ left: `${ganttTimeline.todayPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="divide-y divide-slate-100">
+                        {ganttTasksFiltered.map((t, idx) => {
+                          const diamond = isDiamondTask(t);
+                          const bar = !diamond ? calcBarStyle(t.startDate, t.endDate) : null;
+                          const diamondPct = diamond ? calcPointPct(t.endDate || t.startDate) : null;
+                          const delayed = isTaskDelayed(t);
+                          const progPct = Math.max(0, Math.min(100, t.progress));
+                          return (
+                            <div key={idx} className="grid grid-cols-[290px_1fr] items-center py-2 text-xs">
+                              <div
+                                className={`pr-3 truncate ${delayed ? 'text-red-700 font-medium' : 'text-slate-800'}`}
+                                title={`${t.code} – ${t.description} (${t.activityType}) — ${t.status} (${t.progress}%)`}
+                              >
+                                {t.description.startsWith(t.code) ? (
+                                  t.description
+                                ) : (
+                                  <>
+                                    <span className="font-mono text-slate-500 mr-1">{t.code}</span>– {t.description}
+                                  </>
+                                )}
+                              </div>
+                              <div className="relative h-4 bg-slate-50/70">
+                                <div className="absolute inset-0 flex pointer-events-none">
+                                  {ganttTimeline.ticks.map((tk) => (
+                                    <div
+                                      key={tk.key}
+                                      className="border-l border-slate-200/70 h-full"
+                                      style={{ width: `${tk.widthPct}%` }}
+                                    />
+                                  ))}
+                                </div>
+                                {bar && (
+                                  <div
+                                    title={`${t.code} [${t.activityType}] (${formatDateFr(t.startDate)} → ${formatDateFr(t.endDate)}) — ${delayed ? 'En retard' : t.status} (${t.progress}%)`}
+                                    className={`absolute top-0.5 bottom-0.5 rounded-xs overflow-hidden ${
+                                      delayed ? 'bg-red-600' : 'bg-[#3E7E16]'
+                                    }`}
+                                    style={bar}
+                                  >
+                                    {progPct > 0 && (
+                                      <div
+                                        className={`h-full ${delayed ? 'bg-red-400' : 'bg-[#6BB832]'}`}
+                                        style={{ width: `${progPct}%` }}
+                                      />
+                                    )}
+                                  </div>
+                                )}
+                                {diamondPct !== null && (
+                                  <div
+                                    title={`${t.code} [${t.activityType}] — Date de remise : ${formatDateFr(t.endDate || t.startDate)} (${delayed ? 'En retard' : t.status})`}
+                                    className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rotate-45 border border-white shadow-xs z-10 ${
+                                      delayed
+                                        ? 'bg-red-600'
+                                        : t.status === 'Terminé'
+                                          ? 'bg-[#0A5C2B]'
+                                          : 'bg-[#004890]'
+                                    }`}
+                                    style={{ left: `${diamondPct}%` }}
+                                  />
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {ganttTasksFiltered.length === 0 && (
+                          <div className="py-8 text-center text-xs text-slate-500">
+                            Aucune activité ne correspond aux filtres sélectionnés.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* Règles de suivi des jalons (single Date column, shown directly below Gantt diagram) */}
+          {trackingRuleTasks.length > 0 && (
+            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-100 text-center">
+                <h3 className="text-xs font-bold text-[#0A5C2B]">{trackingRuleTableTitle}</h3>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b-2 border-slate-200 text-slate-800">
+                      <th className="px-3 py-2.5 text-left font-bold whitespace-nowrap">N°</th>
+                      <th className="px-3 py-2.5 text-left font-bold min-w-[260px]">Libellé</th>
+                      <th className="px-3 py-2.5 text-left font-bold whitespace-nowrap">Date</th>
+                      <th className="px-3 py-2.5 text-left font-bold whitespace-nowrap">Statut</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {trackingRuleTasks.map((t, idx) => {
+                      const conditional = isConditionalMilestone(t);
+                      const singleDateText =
+                        conditional && !t.startDate && !t.endDate
+                          ? ''
+                          : t.startDate && t.endDate && t.startDate !== t.endDate
+                            ? `${formatDateLongFr(t.startDate)} → ${formatDateLongFr(t.endDate)}`
+                            : t.endDate || t.startDate
+                              ? formatDateLongFr(t.endDate || t.startDate)
+                              : '';
+                      const delayed = isTaskDelayed(t);
+                      return (
+                        <tr key={idx} className={idx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}>
+                          <td className="px-3 py-2.5 font-mono font-bold text-slate-900 whitespace-nowrap">
+                            {t.code}
+                          </td>
+                          <td className="px-3 py-2.5 font-medium text-slate-900">
+                            {t.description}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-700 whitespace-nowrap">
+                            {singleDateText}
+                          </td>
+                          <td
+                            className={`px-3 py-2.5 font-semibold whitespace-nowrap ${
+                              t.status === 'Terminé'
+                                ? 'text-[#0A5C2B]'
+                                : t.status === "En attente d'OS"
+                                  ? 'text-amber-700'
+                                  : delayed
+                                    ? 'text-red-700'
+                                    : 'text-slate-800'
+                            }`}
+                          >
+                            {t.status}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
         </div>
       )}
 
@@ -1382,6 +2043,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
               >
                 <option value="ALL">Tout</option>
                 <option value="Non démarré">Non démarré</option>
+                <option value="En attente d'OS">En attente d&apos;OS</option>
                 <option value="En cours">En cours</option>
                 <option value="Terminé">Terminé</option>
                 <option value="En retard">En retard</option>
@@ -1620,7 +2282,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
                 <div className="text-xs font-bold italic text-[#0A5C2B] pb-2 border-b border-slate-100">
-                  Mois-expert
+                  {rhIsDaily ? 'Jours-expert' : 'Mois-expert'}
                 </div>
                 <div className="mt-3 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
                   {Math.round(rhStats.totalMonths)}
@@ -1638,10 +2300,10 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
 
               <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
                 <div className="text-xs font-bold italic text-[#0A5C2B] pb-2 border-b border-slate-100">
-                  Taux ({p.currency} / mois)
+                  Taux ({p.currency} / {rhIsDaily ? 'jour' : 'mois'})
                 </div>
                 <div className="mt-3 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-                  {formatCompactK(rhStats.avgRate, p.currency)}
+                  {formatCurrency(rhStats.avgRate, p.currency)}
                 </div>
               </div>
             </div>
@@ -1657,12 +2319,16 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                     <tr className="border-b border-slate-200 text-slate-800">
                       <th className="px-3.5 py-2.5 text-left font-bold">Expert</th>
                       <th className="px-3.5 py-2.5 text-left font-bold">Poste</th>
-                      <th className="px-3.5 py-2.5 text-right font-bold whitespace-nowrap">Mois-expert total</th>
                       <th className="px-3.5 py-2.5 text-right font-bold whitespace-nowrap">
-                        Taux moyen ({p.currency}/mois)
+                        {rhIsDaily ? 'Jours-expert total' : 'Mois-expert total'}
+                      </th>
+                      <th className="px-3.5 py-2.5 text-right font-bold whitespace-nowrap">
+                        Taux moyen ({p.currency}/{rhIsDaily ? 'jour' : 'mois'})
                       </th>
                       <th className="px-3.5 py-2.5 text-right font-bold whitespace-nowrap">Rémunération totale HT</th>
-                      <th className="px-3.5 py-2.5 text-right font-bold whitespace-nowrap">Part des mois-expert</th>
+                      <th className="px-3.5 py-2.5 text-right font-bold whitespace-nowrap">
+                        {rhIsDaily ? 'Part des jours-expert' : 'Part des mois-expert'}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1704,7 +2370,7 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
 
             {/* Middle Row: Montant Par phase + Stacked Bar Chart */}
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              {/* Montant Par phase */}
+              {/* Montant Par phase (Rémunération totale HT par phase / mission) */}
               <section className="bg-white border border-slate-200 rounded-xl p-4 overflow-x-auto">
                 <h3 className="text-xs font-bold italic text-[#0A5C2B] text-center pb-2.5 border-b border-slate-100">
                   Montant Par phase
@@ -1712,50 +2378,43 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                 <table className="w-full text-xs mt-1">
                   <thead>
                     <tr className="border-b-2 border-slate-200 text-slate-800">
-                      <th className="py-2 pr-3 text-left font-bold">Phase</th>
+                      <th className="py-2 pr-3 text-left font-bold">Tâche</th>
                       <th className="py-2 pl-3 text-right font-bold whitespace-nowrap">
-                        Montant de la phase ({p.currency} HT)
+                        Rémunération totale HT
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {(() => {
-                      const hasExplicit = bundle.phases.some(
-                        (ph) => typeof ph.contractAmountHt === 'number' && ph.contractAmountHt > 0
-                      );
-                      const totalDur = bundle.phases.reduce((sum, ph) => sum + Math.max(ph.durationDays || 0, 0), 0);
-                      return bundle.phases.map((ph, idx) => {
-                        const fallbackAmount =
-                          bundle.phases.length > 0 && p.contractAmount > 0
-                            ? totalDur > 0
-                              ? Math.round((p.contractAmount * (ph.durationDays || 0)) / totalDur)
-                              : Math.round(p.contractAmount / bundle.phases.length)
-                            : 0;
-                        const phaseAmount = hasExplicit ? (ph.contractAmountHt ?? 0) : fallbackAmount;
-                        const phaseLabel =
-                          /^phase\b/i.test(ph.title) || ph.title.startsWith(ph.code)
-                            ? ph.title
-                            : `${ph.code} : ${ph.title}`;
-                        return (
-                          <tr key={idx} className="hover:bg-slate-50">
-                            <td className="py-2.5 pr-3 font-medium text-slate-800">{phaseLabel}</td>
-                            <td className="py-2.5 pl-3 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                              {new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(
-                                Math.round(phaseAmount)
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      });
-                    })()}
-                    {bundle.phases.length === 0 && (
+                    {rhStats.byTask.map((t, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50">
+                        <td className="py-2.5 pr-3 font-medium text-slate-800">{t.taskTitle}</td>
+                        <td className="py-2.5 pl-3 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                          {new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(
+                            Math.round(t.remuneration)
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {rhStats.byTask.length === 0 && (
                       <tr>
                         <td colSpan={2} className="py-6 text-center text-slate-400">
-                          Aucune phase définie.
+                          Aucune donnée RH saisie.
                         </td>
                       </tr>
                     )}
                   </tbody>
+                  {rhStats.byTask.length > 0 && (
+                    <tfoot>
+                      <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-slate-900">
+                        <td className="py-2.5 pr-3">Total</td>
+                        <td className="py-2.5 pl-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          {new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(
+                            Math.round(rhStats.totalRemuneration)
+                          )}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </section>
 
@@ -1833,10 +2492,14 @@ export const ProjectDetailsView: React.FC<ProjectDetailsViewProps> = ({
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-800">
                       <th className="px-3.5 py-2.5 text-left font-bold">Tâche</th>
-                      <th className="px-3.5 py-2.5 text-right font-bold whitespace-nowrap">Mois-expert total</th>
+                      <th className="px-3.5 py-2.5 text-right font-bold whitespace-nowrap">
+                        {rhIsDaily ? 'Jours-expert total' : 'Mois-expert total'}
+                      </th>
                       <th className="px-3.5 py-2.5 text-right font-bold whitespace-nowrap">Rémunération totale HT</th>
                       <th className="px-3.5 py-2.5 text-right font-bold whitespace-nowrap">Budget HT par tâche</th>
-                      <th className="px-3.5 py-2.5 text-right font-bold whitespace-nowrap">Part des mois-expert</th>
+                      <th className="px-3.5 py-2.5 text-right font-bold whitespace-nowrap">
+                        {rhIsDaily ? 'Part des jours-expert' : 'Part des mois-expert'}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">

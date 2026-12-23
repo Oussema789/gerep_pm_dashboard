@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Download, FileSpreadsheet, FilterX, FolderPlus, Pencil, Trash2 } from 'lucide-react';
 import type { PortfolioSummary, Project, ProjectOverviewMeta } from '../types/project.ts';
 import { downloadExcelTemplate } from '../services/api.ts';
-import { formatCompactK, formatCurrency } from '../utils/formatters.ts';
+import { formatCompactK, formatCurrency, getProjectDeliveryDisplay } from '../utils/formatters.ts';
 import { GerepLogo } from './GerepLogo.tsx';
 import { DeleteProjectModal } from './DeleteProjectModal.tsx';
 
@@ -363,6 +363,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                     <th className="px-3 py-3 text-right font-bold whitespace-nowrap">Nb phases</th>
                     <th className="px-3 py-3 text-right font-bold whitespace-nowrap">Numéro de la phase en cours</th>
                     <th className="px-3 py-3 text-left font-bold min-w-[160px]">Statut de la phase en cours</th>
+                    <th className="px-3 py-3 text-left font-bold whitespace-nowrap">Avancement / Remise</th>
                     <th className="px-3 py-3 text-right font-bold whitespace-nowrap">Montant Contractuel Total</th>
                     <th className="px-3 py-3 text-right font-bold whitespace-nowrap">Montant Facturé Total</th>
                     <th className="px-3 py-3 text-right font-bold whitespace-nowrap">Montant restant</th>
@@ -373,6 +374,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                   {filteredProjects.map((p, idx) => {
                     const meta = metaMap.get(p.id);
                     const remaining = Math.max(p.contractAmount - p.billedAmount, 0);
+                    const delivery = getProjectDeliveryDisplay(p);
                     return (
                       <tr
                         key={p.id}
@@ -393,6 +395,16 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                           {p.currentPhaseNumber}
                         </td>
                         <td className="px-3 py-2.5 text-slate-700">{p.currentPhaseStatus || p.status}</td>
+                        <td
+                          className="px-3 py-2.5 whitespace-nowrap"
+                          title={delivery.detail || undefined}
+                        >
+                          {delivery.isDelivered ? (
+                            <span className="font-semibold text-[#0A5C2B]">{delivery.label}</span>
+                          ) : (
+                            <span className="font-mono tabular-nums text-slate-800">{delivery.label}</span>
+                          )}
+                        </td>
                         <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
                           {p.contractAmount > 0 ? formatCurrency(p.contractAmount, p.currency) : p.currency}
                         </td>
@@ -429,7 +441,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                   })}
                   {filteredProjects.length === 0 && (
                     <tr>
-                      <td colSpan={10} className="px-4 py-10 text-center text-slate-500">
+                      <td colSpan={11} className="px-4 py-10 text-center text-slate-500">
                         Aucun projet ne correspond aux filtres sélectionnés.
                       </td>
                     </tr>
@@ -438,7 +450,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
                 {filteredProjects.length > 0 && (
                   <tfoot>
                     <tr className="border-t-2 border-slate-300 bg-slate-50 font-bold text-[#0A5C2B]">
-                      <td className="px-3 py-3" colSpan={6}>
+                      <td className="px-3 py-3" colSpan={7}>
                         Total
                       </td>
                       <td className="px-3 py-3 text-right font-mono tabular-nums whitespace-nowrap">

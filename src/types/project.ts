@@ -1,6 +1,6 @@
 export type ProjectStatus = 'En cours' | 'Non démarré' | 'Achevé' | 'En retard';
 
-export type TaskStatus = 'À faire' | 'Non démarré' | 'En cours' | 'Terminé' | 'En retard' | 'Bloqué';
+export type TaskStatus = 'À faire' | 'Non démarré' | 'En attente d\'OS' | 'En cours' | 'Terminé' | 'En retard' | 'Bloqué';
 
 export type ActivityType = 'Phase' | 'Tâche' | 'Jalon' | 'Validation' | 'Livrable';
 
@@ -24,6 +24,8 @@ export interface Project {
   currency: string;
   currentPhaseNumber: number;
   currentPhaseStatus: string;
+  phaseProgressText?: string;
+  lastDeliveryDate?: string;
   penaltyAmount?: number;
   sourceType: 'seed' | 'excel' | 'manual';
   phasesCount?: number;
@@ -47,6 +49,12 @@ export interface Phase {
   penaltyCapExceeded?: string;
   penaltyAmount?: number;
   contractAmountHt?: number;
+  deliverable?: string;
+  serviceOrderDate?: string;
+  deliveryDate?: string;
+  contractualDeliveryDate?: string;
+  phaseProgressText?: string;
+  deliveryStatus?: string;
   status: TaskStatus;
 }
 
@@ -63,6 +71,7 @@ export interface Task {
   durationDays: number;
   dependencies: string;
   deliverables: string;
+  trackingRule?: string;
   status: TaskStatus;
   progress: number;
 }
@@ -104,6 +113,7 @@ export interface HrEntry {
   taskTitle: string;
   expertMonths: number;
   monthlyRate: number;
+  rateUnit?: 'month' | 'day';
   remunerationHt: number;
   budgetHt: number;
   plannedHours: number;

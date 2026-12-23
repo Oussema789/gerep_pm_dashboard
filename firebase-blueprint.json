@@ -152,6 +152,14 @@
           "type": "string",
           "maxLength": 200
         },
+        "phaseProgressText": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "lastDeliveryDate": {
+          "type": "string",
+          "maxLength": 32
+        },
         "penaltyAmount": {
           "type": "number"
         },
@@ -229,9 +237,15 @@
         "penaltyCapExceeded": { "type": "string", "maxLength": 64 },
         "penaltyAmount": { "type": "number" },
         "contractAmountHt": { "type": "number" },
+        "deliverable": { "type": "string", "maxLength": 400 },
+        "serviceOrderDate": { "type": "string", "maxLength": 32 },
+        "deliveryDate": { "type": "string", "maxLength": 32 },
+        "contractualDeliveryDate": { "type": "string", "maxLength": 32 },
+        "phaseProgressText": { "type": "string", "maxLength": 400 },
+        "deliveryStatus": { "type": "string", "maxLength": 120 },
         "status": {
           "type": "string",
-          "enum": ["À faire", "Non démarré", "En cours", "Terminé", "En retard", "Bloqué"]
+          "enum": ["À faire", "Non démarré", "En attente d'OS", "En cours", "Terminé", "En retard", "Bloqué"]
         }
       },
       "required": ["orderIndex", "code", "title", "startDate", "endDate", "durationDays", "progress", "delayDays", "status"]
@@ -255,9 +269,10 @@
         "durationDays": { "type": "number" },
         "dependencies": { "type": "string", "maxLength": 200 },
         "deliverables": { "type": "string", "maxLength": 400 },
+        "trackingRule": { "type": "string", "maxLength": 400 },
         "status": {
           "type": "string",
-          "enum": ["À faire", "Non démarré", "En cours", "Terminé", "En retard", "Bloqué"]
+          "enum": ["À faire", "Non démarré", "En attente d'OS", "En cours", "Terminé", "En retard", "Bloqué"]
         },
         "progress": { "type": "number" }
       },
@@ -311,7 +326,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["À faire", "Non démarré", "En cours", "Terminé", "En retard", "Bloqué"]
+          "enum": ["À faire", "Non démarré", "En attente d'OS", "En cours", "Terminé", "En retard", "Bloqué"]
         },
         "interventionDays": { "type": "number" },
         "workloadPct": { "type": "number" }
@@ -342,6 +357,7 @@
         "taskTitle": { "type": "string", "maxLength": 400 },
         "expertMonths": { "type": "number" },
         "monthlyRate": { "type": "number" },
+        "rateUnit": { "type": "string", "enum": ["month", "day"] },
         "remunerationHt": { "type": "number" },
         "budgetHt": { "type": "number" },
         "plannedHours": { "type": "number" },

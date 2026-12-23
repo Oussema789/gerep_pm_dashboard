@@ -78,6 +78,8 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
   const [currency, setCurrency] = useState('TND');
   const [currentPhaseNumber, setCurrentPhaseNumber] = useState(1);
   const [currentPhaseStatus, setCurrentPhaseStatus] = useState('En cours');
+  const [phaseProgressText, setPhaseProgressText] = useState('');
+  const [lastDeliveryDate, setLastDeliveryDate] = useState('');
   const [penaltyAmount, setPenaltyAmount] = useState(0);
   const [sourceType, setSourceType] = useState<'seed' | 'excel' | 'manual'>('manual');
 
@@ -123,6 +125,8 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
     setCurrency(p.currency);
     setCurrentPhaseNumber(p.currentPhaseNumber);
     setCurrentPhaseStatus(p.currentPhaseStatus);
+    setPhaseProgressText(p.phaseProgressText ?? '');
+    setLastDeliveryDate(p.lastDeliveryDate ?? '');
     setPenaltyAmount(p.penaltyAmount ?? 0);
     setSourceType(p.sourceType || 'excel');
     setPhases(payload.phases);
@@ -160,6 +164,8 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
       setCurrency('TND');
       setCurrentPhaseNumber(1);
       setCurrentPhaseStatus('En cours');
+      setPhaseProgressText('');
+      setLastDeliveryDate('');
       setPenaltyAmount(0);
       setSourceType('manual');
       setPhases([
@@ -211,6 +217,8 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
         setCurrency(p.currency);
         setCurrentPhaseNumber(p.currentPhaseNumber);
         setCurrentPhaseStatus(p.currentPhaseStatus);
+        setPhaseProgressText(p.phaseProgressText ?? '');
+        setLastDeliveryDate(p.lastDeliveryDate ?? '');
         setPenaltyAmount(p.penaltyAmount ?? 0);
         setSourceType(p.sourceType);
         setPhases(bundle.phases);
@@ -331,6 +339,8 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
         currency: currency.trim() || 'TND',
         currentPhaseNumber: Number(currentPhaseNumber) || 0,
         currentPhaseStatus: currentPhaseStatus.trim() || status,
+        ...(phaseProgressText.trim() ? { phaseProgressText: phaseProgressText.trim() } : {}),
+        ...(lastDeliveryDate ? { lastDeliveryDate } : {}),
         penaltyAmount: Math.max(0, Number(penaltyAmount) || 0),
         sourceType: editingProjectId ? sourceType : 'manual',
       },
@@ -869,6 +879,27 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
                   <option value="USD">USD</option>
                 </select>
               </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Dernière date de remise</label>
+                <input
+                  type="date"
+                  value={lastDeliveryDate}
+                  onChange={(e) => setLastDeliveryDate(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#004890]"
+                />
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-3">
+                <label className="block text-xs font-medium text-slate-700 mb-1">Avancement de la phase</label>
+                <input
+                  type="text"
+                  value={phaseProgressText}
+                  onChange={(e) => setPhaseProgressText(e.target.value)}
+                  placeholder="ex. Phase 1 : rapport minute remis le 03/12/2026, en attente du retour de l'ONTH"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#004890]"
+                />
+              </div>
             </div>
           </section>
 
@@ -914,145 +945,230 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
               </div>
             )}
 
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {phases.map((ph, idx) => (
                 <div
                   key={idx}
-                  className="grid grid-cols-1 md:grid-cols-[1fr_2fr_1.15fr_1.15fr_0.65fr_0.65fr_0.65fr_0.95fr_1.35fr] gap-2 items-center pb-2.5 border-b border-slate-100 last:border-0"
+                  className="space-y-2 pb-3 border-b border-slate-100 last:border-0"
                 >
-                  <input
-                    type="text"
-                    placeholder="Code"
-                    value={ph.code}
-                    onChange={(e) =>
-                      setPhases((prev) => prev.map((item, i) => (i === idx ? { ...item, code: e.target.value } : item)))
-                    }
-                    className="px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Intitulé de la phase"
-                    value={ph.title}
-                    onChange={(e) =>
-                      setPhases((prev) => prev.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item)))
-                    }
-                    className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
-                  />
-                  <input
-                    type="date"
-                    value={ph.startDate}
-                    onChange={(e) =>
-                      setPhases((prev) =>
-                        prev.map((item, i) => (i === idx ? { ...item, startDate: e.target.value } : item))
-                      )
-                    }
-                    className="px-2 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
-                  />
-                  <input
-                    type="date"
-                    value={ph.endDate}
-                    onChange={(e) =>
-                      setPhases((prev) =>
-                        prev.map((item, i) => (i === idx ? { ...item, endDate: e.target.value } : item))
-                      )
-                    }
-                    className="px-2 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    placeholder="%"
-                    value={ph.progress}
-                    onChange={(e) =>
-                      setPhases((prev) =>
-                        prev.map((item, i) => (i === idx ? { ...item, progress: Number(e.target.value) } : item))
-                      )
-                    }
-                    className="px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    step="any"
-                    placeholder="Retard"
-                    value={ph.delayDays}
-                    onChange={(e) =>
-                      setPhases((prev) =>
-                        prev.map((item, i) => (i === idx ? { ...item, delayDays: Number(e.target.value) } : item))
-                      )
-                    }
-                    className="px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    step="any"
-                    placeholder="%"
-                    value={ph.grossPenaltyPct ?? ''}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setPhases((prev) =>
-                        prev.map((item, i) =>
-                          i === idx
-                            ? {
-                                ...item,
-                                grossPenaltyPct: raw === '' ? undefined : Number(raw),
-                              }
-                            : item
-                        )
-                      );
-                    }}
-                    className="px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    step="any"
-                    placeholder="HT"
-                    value={ph.contractAmountHt ?? ''}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setPhases((prev) =>
-                        prev.map((item, i) =>
-                          i === idx
-                            ? {
-                                ...item,
-                                contractAmountHt: raw === '' ? undefined : Number(raw),
-                              }
-                            : item
-                        )
-                      );
-                    }}
-                    className="px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
-                  />
-                  <div className="flex items-center gap-1">
-                    <select
-                      value={ph.status}
+                  <div className="grid grid-cols-1 md:grid-cols-[1fr_2fr_1.15fr_1.15fr_0.65fr_0.65fr_0.65fr_0.95fr_1.35fr] gap-2 items-center">
+                    <input
+                      type="text"
+                      placeholder="Code"
+                      value={ph.code}
+                      onChange={(e) =>
+                        setPhases((prev) => prev.map((item, i) => (i === idx ? { ...item, code: e.target.value } : item)))
+                      }
+                      className="px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Intitulé de la phase"
+                      value={ph.title}
+                      onChange={(e) =>
+                        setPhases((prev) => prev.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item)))
+                      }
+                      className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
+                    />
+                    <input
+                      type="date"
+                      value={ph.startDate}
                       onChange={(e) =>
                         setPhases((prev) =>
-                          prev.map((item, i) =>
-                            i === idx ? { ...item, status: e.target.value as TaskStatus } : item
-                          )
+                          prev.map((item, i) => (i === idx ? { ...item, startDate: e.target.value } : item))
                         )
                       }
-                      className="w-full px-1.5 py-1.5 text-xs border border-slate-300 rounded-md"
-                    >
-                      <option value="Non démarré">Non démarré</option>
-                      <option value="En cours">En cours</option>
-                      <option value="Terminé">Terminé</option>
-                      <option value="En retard">En retard</option>
-                      <option value="Bloqué">Bloqué</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => setPhases((prev) => prev.filter((_, i) => i !== idx))}
-                      aria-label="Supprimer la phase"
-                      className="p-1 text-slate-400 hover:text-red-600 shrink-0 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                      className="px-2 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                    />
+                    <input
+                      type="date"
+                      value={ph.endDate}
+                      onChange={(e) =>
+                        setPhases((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, endDate: e.target.value } : item))
+                        )
+                      }
+                      className="px-2 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      placeholder="%"
+                      value={ph.progress}
+                      onChange={(e) =>
+                        setPhases((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, progress: Number(e.target.value) } : item))
+                        )
+                      }
+                      className="px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      placeholder="Retard"
+                      value={ph.delayDays}
+                      onChange={(e) =>
+                        setPhases((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, delayDays: Number(e.target.value) } : item))
+                        )
+                      }
+                      className="px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="any"
+                      placeholder="%"
+                      value={ph.grossPenaltyPct ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setPhases((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? {
+                                  ...item,
+                                  grossPenaltyPct: raw === '' ? undefined : Number(raw),
+                                }
+                              : item
+                          )
+                        );
+                      }}
+                      className="px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      placeholder="HT"
+                      value={ph.contractAmountHt ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setPhases((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? {
+                                  ...item,
+                                  contractAmountHt: raw === '' ? undefined : Number(raw),
+                                }
+                              : item
+                          )
+                        );
+                      }}
+                      className="px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
+                    />
+                    <div className="flex items-center gap-1">
+                      <select
+                        value={ph.status}
+                        onChange={(e) =>
+                          setPhases((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, status: e.target.value as TaskStatus } : item
+                            )
+                          )
+                        }
+                        className="w-full px-1.5 py-1.5 text-xs border border-slate-300 rounded-md"
+                      >
+                        <option value="Non démarré">Non démarré</option>
+                        <option value="En attente d'OS">En attente d&apos;OS</option>
+                        <option value="En cours">En cours</option>
+                        <option value="Terminé">Terminé</option>
+                        <option value="En retard">En retard</option>
+                        <option value="Bloqué">Bloqué</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setPhases((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="Supprimer la phase"
+                        className="p-1 text-slate-400 hover:text-red-600 shrink-0 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-slate-50/70 p-2 rounded-md">
+                    <div className="md:col-span-3">
+                      <label className="block text-[10px] font-medium text-slate-500 mb-0.5">Livrable</label>
+                      <input
+                        type="text"
+                        placeholder="ex. Livrable 1 – Rapport minute"
+                        value={ph.deliverable ?? ''}
+                        onChange={(e) =>
+                          setPhases((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, deliverable: e.target.value || undefined } : item
+                            )
+                          )
+                        }
+                        className="w-full px-2 py-1 text-xs bg-white border border-slate-300 rounded-md"
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-[10px] font-medium text-slate-500 mb-0.5">Date OS</label>
+                      <input
+                        type="date"
+                        value={ph.serviceOrderDate ?? ''}
+                        onChange={(e) =>
+                          setPhases((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, serviceOrderDate: e.target.value || undefined } : item
+                            )
+                          )
+                        }
+                        className="w-full px-2 py-1 text-xs font-mono bg-white border border-slate-300 rounded-md"
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-[10px] font-medium text-slate-500 mb-0.5">Date de remise</label>
+                      <input
+                        type="date"
+                        value={ph.deliveryDate ?? ''}
+                        onChange={(e) =>
+                          setPhases((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, deliveryDate: e.target.value || undefined } : item
+                            )
+                          )
+                        }
+                        className="w-full px-2 py-1 text-xs font-mono bg-white border border-slate-300 rounded-md"
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-[10px] font-medium text-slate-500 mb-0.5">Statut de la remise</label>
+                      <input
+                        type="text"
+                        placeholder="ex. Remis le 03/12/2026"
+                        value={ph.deliveryStatus ?? ''}
+                        onChange={(e) =>
+                          setPhases((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, deliveryStatus: e.target.value || undefined } : item
+                            )
+                          )
+                        }
+                        className="w-full px-2 py-1 text-xs bg-white border border-slate-300 rounded-md"
+                      />
+                    </div>
+                    <div className="md:col-span-3">
+                      <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                        Avancement de la phase
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Note d'avancement"
+                        value={ph.phaseProgressText ?? ''}
+                        onChange={(e) =>
+                          setPhases((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, phaseProgressText: e.target.value || undefined } : item
+                            )
+                          )
+                        }
+                        className="w-full px-2 py-1 text-xs bg-white border border-slate-300 rounded-md"
+                      />
+                    </div>
                   </div>
                 </div>
               ))}
@@ -1111,126 +1227,147 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
               {tasks.map((t, idx) => (
                 <div
                   key={idx}
-                  className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center pb-2.5 border-b border-slate-100 last:border-0"
+                  className="space-y-1.5 pb-2.5 border-b border-slate-100 last:border-0"
                 >
-                  <input
-                    type="text"
-                    placeholder="Code"
-                    value={t.code}
-                    onChange={(e) =>
-                      setTasks((prev) => prev.map((item, i) => (i === idx ? { ...item, code: e.target.value } : item)))
-                    }
-                    className="md:col-span-1 px-2 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Phase"
-                    value={t.phaseCode}
-                    onChange={(e) =>
-                      setTasks((prev) =>
-                        prev.map((item, i) => (i === idx ? { ...item, phaseCode: e.target.value } : item))
-                      )
-                    }
-                    className="md:col-span-1 px-2 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
-                  />
-                  <select
-                    value={t.activityType}
-                    onChange={(e) =>
-                      setTasks((prev) =>
-                        prev.map((item, i) =>
-                          i === idx ? { ...item, activityType: e.target.value as ActivityType } : item
-                        )
-                      )
-                    }
-                    className="md:col-span-1 px-1.5 py-1.5 text-xs border border-slate-300 rounded-md"
-                  >
-                    <option value="Phase">Phase</option>
-                    <option value="Tâche">Tâche</option>
-                    <option value="Jalon">Jalon</option>
-                    <option value="Validation">Validation</option>
-                    <option value="Livrable">Livrable</option>
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="Description de la tâche / jalon"
-                    value={t.description}
-                    onChange={(e) =>
-                      setTasks((prev) =>
-                        prev.map((item, i) => (i === idx ? { ...item, description: e.target.value } : item))
-                      )
-                    }
-                    className="md:col-span-3 px-2 py-1.5 text-xs border border-slate-300 rounded-md"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Responsable"
-                    value={t.owner}
-                    onChange={(e) =>
-                      setTasks((prev) => prev.map((item, i) => (i === idx ? { ...item, owner: e.target.value } : item)))
-                    }
-                    className="md:col-span-2 px-2 py-1.5 text-xs border border-slate-300 rounded-md"
-                  />
-                  <div className="md:col-span-2 grid grid-cols-2 gap-1">
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                     <input
-                      type="date"
-                      value={t.startDate}
+                      type="text"
+                      placeholder="Code"
+                      value={t.code}
                       onChange={(e) =>
-                        setTasks((prev) =>
-                          prev.map((item, i) => (i === idx ? { ...item, startDate: e.target.value } : item))
-                        )
+                        setTasks((prev) => prev.map((item, i) => (i === idx ? { ...item, code: e.target.value } : item)))
                       }
-                      className="px-1.5 py-1.5 text-[11px] font-mono border border-slate-300 rounded-md"
+                      className="md:col-span-1 px-2 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
                     />
                     <input
-                      type="date"
-                      value={t.endDate}
+                      type="text"
+                      placeholder="Phase"
+                      value={t.phaseCode}
                       onChange={(e) =>
                         setTasks((prev) =>
-                          prev.map((item, i) => (i === idx ? { ...item, endDate: e.target.value } : item))
+                          prev.map((item, i) => (i === idx ? { ...item, phaseCode: e.target.value } : item))
                         )
                       }
-                      className="px-1.5 py-1.5 text-[11px] font-mono border border-slate-300 rounded-md"
+                      className="md:col-span-1 px-2 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
                     />
-                  </div>
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    placeholder="%"
-                    value={t.progress}
-                    onChange={(e) =>
-                      setTasks((prev) =>
-                        prev.map((item, i) => (i === idx ? { ...item, progress: Number(e.target.value) } : item))
-                      )
-                    }
-                    className="md:col-span-1 px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
-                  />
-                  <div className="md:col-span-1 flex items-center gap-1">
                     <select
-                      value={t.status}
+                      value={t.activityType}
                       onChange={(e) =>
                         setTasks((prev) =>
                           prev.map((item, i) =>
-                            i === idx ? { ...item, status: e.target.value as TaskStatus } : item
+                            i === idx ? { ...item, activityType: e.target.value as ActivityType } : item
                           )
                         )
                       }
-                      className="w-full px-1.5 py-1.5 text-xs border border-slate-300 rounded-md"
+                      className="md:col-span-1 px-1.5 py-1.5 text-xs border border-slate-300 rounded-md"
                     >
-                      <option value="Non démarré">Non démarré</option>
-                      <option value="En cours">En cours</option>
-                      <option value="Terminé">Terminé</option>
-                      <option value="En retard">En retard</option>
-                      <option value="Bloqué">Bloqué</option>
+                      <option value="Phase">Phase</option>
+                      <option value="Tâche">Tâche</option>
+                      <option value="Jalon">Jalon</option>
+                      <option value="Validation">Validation</option>
+                      <option value="Livrable">Livrable</option>
                     </select>
-                    <button
-                      type="button"
-                      onClick={() => setTasks((prev) => prev.filter((_, i) => i !== idx))}
-                      aria-label="Supprimer la tâche"
-                      className="p-1 text-slate-400 hover:text-red-600 shrink-0 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <input
+                      type="text"
+                      placeholder="Description de la tâche / jalon"
+                      value={t.description}
+                      onChange={(e) =>
+                        setTasks((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, description: e.target.value } : item))
+                        )
+                      }
+                      className="md:col-span-3 px-2 py-1.5 text-xs border border-slate-300 rounded-md"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Responsable"
+                      value={t.owner}
+                      onChange={(e) =>
+                        setTasks((prev) => prev.map((item, i) => (i === idx ? { ...item, owner: e.target.value } : item)))
+                      }
+                      className="md:col-span-2 px-2 py-1.5 text-xs border border-slate-300 rounded-md"
+                    />
+                    <div className="md:col-span-2 grid grid-cols-2 gap-1">
+                      <input
+                        type="date"
+                        value={t.startDate}
+                        onChange={(e) =>
+                          setTasks((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, startDate: e.target.value } : item))
+                          )
+                        }
+                        className="px-1.5 py-1.5 text-[11px] font-mono border border-slate-300 rounded-md"
+                      />
+                      <input
+                        type="date"
+                        value={t.endDate}
+                        onChange={(e) =>
+                          setTasks((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, endDate: e.target.value } : item))
+                          )
+                        }
+                        className="px-1.5 py-1.5 text-[11px] font-mono border border-slate-300 rounded-md"
+                      />
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      placeholder="%"
+                      value={t.progress}
+                      onChange={(e) =>
+                        setTasks((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, progress: Number(e.target.value) } : item))
+                        )
+                      }
+                      className="md:col-span-1 px-2 py-1.5 text-xs font-mono tabular-nums border border-slate-300 rounded-md"
+                    />
+                    <div className="md:col-span-1 flex items-center gap-1">
+                      <select
+                        value={t.status}
+                        onChange={(e) =>
+                          setTasks((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, status: e.target.value as TaskStatus } : item
+                            )
+                          )
+                        }
+                        className="w-full px-1.5 py-1.5 text-xs border border-slate-300 rounded-md"
+                      >
+                        <option value="Non démarré">Non démarré</option>
+                        <option value="En attente d'OS">En attente d&apos;OS</option>
+                        <option value="En cours">En cours</option>
+                        <option value="Terminé">Terminé</option>
+                        <option value="En retard">En retard</option>
+                        <option value="Bloqué">Bloqué</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setTasks((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="Supprimer la tâche"
+                        className="p-1 text-slate-400 hover:text-red-600 shrink-0 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 pl-0 md:pl-2">
+                    <label className="text-[10px] font-medium text-slate-500 whitespace-nowrap">
+                      Règle de suivi :
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="ex. Date fixe : 03/12/2026 ou Conditionné par la recevabilité ONTH"
+                      value={t.trackingRule ?? ''}
+                      onChange={(e) =>
+                        setTasks((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, trackingRule: e.target.value || undefined } : item
+                          )
+                        )
+                      }
+                      className="flex-1 max-w-2xl px-2 py-1 text-xs bg-slate-50/70 border border-slate-200 rounded-md"
+                    />
                   </div>
                 </div>
               ))}
@@ -1522,6 +1659,7 @@ export const AddNewProjectView: React.FC<AddNewProjectViewProps> = ({
                       className="w-full px-1.5 py-1.5 text-xs border border-slate-300 rounded-md"
                     >
                       <option value="Non démarré">Non démarré</option>
+                      <option value="En attente d'OS">En attente d&apos;OS</option>
                       <option value="En cours">En cours</option>
                       <option value="Terminé">Terminé</option>
                       <option value="En retard">En retard</option>

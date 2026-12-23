@@ -12,7 +12,12 @@ import {
 import type { Project, ProjectStatus } from '../types/project.ts';
 import { exportProjectExcel } from '../services/api.ts';
 import { formatUiError } from '../services/firestoreErrors.ts';
-import { formatCurrency, formatDateFr, getProjectStatusStyle } from '../utils/formatters.ts';
+import {
+  formatCurrency,
+  formatDateFr,
+  getProjectDeliveryDisplay,
+  getProjectStatusStyle,
+} from '../utils/formatters.ts';
 import { GerepLogo } from './GerepLogo.tsx';
 
 interface AllProjectsViewProps {
@@ -250,6 +255,7 @@ export const AllProjectsView: React.FC<AllProjectsViewProps> = ({
               {filtered.map((p) => {
                 const st = getProjectStatusStyle(p.status);
                 const isConfirming = confirmDeleteId === p.id;
+                const delivery = getProjectDeliveryDisplay(p);
                 return (
                   <tr
                     key={p.id}
@@ -275,8 +281,15 @@ export const AllProjectsView: React.FC<AllProjectsViewProps> = ({
                     <td className="px-4 py-3 text-right font-mono text-xs font-medium text-slate-900 tabular-nums whitespace-nowrap">
                       {formatCurrency(p.contractAmount, p.currency)}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs text-slate-800 tabular-nums whitespace-nowrap">
-                      {p.progress}%
+                    <td
+                      className="px-4 py-3 text-right text-xs whitespace-nowrap"
+                      title={delivery.detail || undefined}
+                    >
+                      {delivery.isDelivered ? (
+                        <span className="font-semibold text-[#0A5C2B]">{delivery.label}</span>
+                      ) : (
+                        <span className="font-mono text-slate-800 tabular-nums">{delivery.label}</span>
+                      )}
                     </td>
                     <td className={`px-4 py-3 text-xs font-semibold whitespace-nowrap ${st.textClass}`}>
                       {st.label}

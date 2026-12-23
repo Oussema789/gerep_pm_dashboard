@@ -159,6 +159,8 @@ function normalizeProjectStatus(val: unknown): ProjectStatus {
 
 function normalizeTaskStatus(val: unknown): TaskStatus {
   const s = normalizeKey(String(val || ''));
+  if (s.includes('attente') && s.includes('os')) return "En attente d'OS";
+  if (s.includes('attente')) return "En attente d'OS";
   if (s.includes('retard') || s.includes('delay')) return 'En retard';
   if (s.includes('bloq')) return 'Bloqué';
   if (s.includes('termin') || s.includes('achev') || s.includes('done')) return 'Terminé';
@@ -376,6 +378,19 @@ export async function parseGerepExcelArrayBuffer(
   const currentPhaseStatus = String(
     getField(projRow, ['Statut phase courante', 'Statut de la phase en cours']) ?? statusRaw ?? status
   ).trim();
+  const phaseProgressText = String(
+    getField(projRow, ['Avancement de la phase', 'Avancement phase', 'Statut de la remise', 'Suivi remise']) ?? ''
+  ).trim();
+  let lastDeliveryDate = parseDateValue(
+    getField(projRow, ['Date de remise', 'Dernière remise', 'Date remise']),
+    ''
+  );
+  if (!lastDeliveryDate && phaseProgressText) {
+    const m = phaseProgressText.match(/remis\s+(?:le\s+)?(\d{1,2}[/-]\d{1,2}[/-]\d{4})/i);
+    if (m?.[1]) {
+      lastDeliveryDate = parseDateValue(m[1], '');
+    }
+  }
   const sector = String(getField(projRow, ['Secteur', 'Domaine', 'Pôle']) ?? 'Environnement & Ingénierie').trim();
   const currency = String(getField(projRow, ['Devise', 'Currency', 'Monnaie']) ?? 'TND').trim() || 'TND';
 
@@ -440,19 +455,55 @@ export async function parseGerepExcelArrayBuffer(
           ? Math.max(0, parseNumber(rawPhaseContractAmt, 0))
           : undefined;
 
+      const rawServiceOrderDate = parseDateValue(
+        getField(r, ['Date OS', "Date d'OS", 'Date Ordre de service', 'Ordre de service', 'OS']),
+        ''
+      );
+      const rawPhaseStart = parseDateValue(
+        getField(r, ['Date début', 'Date de début', 'Début', 'Debut']),
+        ''
+      );
+      const resolvedStartDate = rawPhaseStart || rawServiceOrderDate || '';
+      const resolvedEndDate = parseDateValue(
+        getField(r, ['Date fin', 'Date de fin', 'Fin']),
+        ''
+      );
+      const rawDeliveryDate = parseDateValue(
+        getField(r, ['Date de remise', 'Date remise', 'Remise']),
+        ''
+      );
+      const deliverable = String(
+        getField(r, ['Livrable', 'Livrables', 'Livrable associé']) ?? ''
+      ).trim();
+      const rowPhaseProgressText = String(
+        getField(r, ['Avancement de la phase', 'Avancement phase', 'Note avancement']) ?? ''
+      ).trim();
+      const rawStatusCell = String(getField(r, ['Statut', 'Status']) ?? '').trim();
+      const isAwaitingOs =
+        /attente/i.test(rawStatusCell) ||
+        /attente.*os/i.test(rowPhaseProgressText) ||
+        (!rawServiceOrderDate && !resolvedStartDate && (!rawStatusCell || /non\s*d[eé]marr/i.test(rawStatusCell)));
+      const resolvedPhaseStatus: TaskStatus = isAwaitingOs
+        ? "En attente d'OS"
+        : normalizeTaskStatus(rawStatusCell || (pProg >= 100 ? 'Terminé' : pProg > 0 ? 'En cours' : 'Non démarré'));
+
       phases.push({
         code: code || `Phase ${phases.length + 1}`,
         title: phTitle || code,
-        startDate: parseDateValue(getField(r, ['Date début', 'Date de début', 'Début', 'Debut']), startDate),
-        endDate: parseDateValue(getField(r, ['Date fin', 'Date de fin', 'Fin']), endDate),
-        durationDays: Math.round(parseNumber(getField(r, ['Durée', 'Duree', 'Durée (j)']), 30)),
+        startDate: resolvedStartDate,
+        endDate: resolvedEndDate,
+        durationDays: Math.round(parseNumber(getField(r, ['Durée', 'Duree', 'Durée (j)']), resolvedStartDate && resolvedEndDate ? 30 : 0)),
         progress: pProg,
         delayDays: parseNumber(getField(r, ['Retard phase (j)', 'Retard (jours)', 'Retard phase', 'Retard (j)', 'Retard']), 0),
         ...(grossPenaltyPct !== undefined ? { grossPenaltyPct } : {}),
         ...(penaltyCapExceeded !== undefined ? { penaltyCapExceeded } : {}),
         ...(phasePenaltyAmount !== undefined ? { penaltyAmount: phasePenaltyAmount } : {}),
         ...(phaseContractAmount !== undefined ? { contractAmountHt: phaseContractAmount } : {}),
-        status: normalizeTaskStatus(getField(r, ['Statut', 'Status'])),
+        ...(deliverable ? { deliverable } : {}),
+        ...(rawServiceOrderDate ? { serviceOrderDate: rawServiceOrderDate } : {}),
+        ...(rawDeliveryDate ? { deliveryDate: rawDeliveryDate } : {}),
+        ...(rowPhaseProgressText ? { phaseProgressText: rowPhaseProgressText } : {}),
+        status: resolvedPhaseStatus,
       });
     }
   } else {
@@ -512,6 +563,19 @@ export async function parseGerepExcelArrayBuffer(
           ? 'Dépassée'
           : 'Non dépassée';
 
+      const rowDeliverable = String(getField(r, ['Livrable', 'Livrables']) ?? '').trim();
+      const rowContractualDeliveryDate = parseDateValue(
+        getField(r, ['Date contractuelle de remise', 'Date contractuelle']),
+        ''
+      );
+      const rowDeliveryDate = parseDateValue(
+        getField(r, ['Date de remise', 'Date remise']),
+        ''
+      );
+      const rowDeliveryStatus = String(
+        getField(r, ['Statut de la remise', 'Statut remise']) ?? ''
+      ).trim();
+
       const normRowPhase = normalizeKey(rawPhaseName);
       const shortRowPhase = extractShortPhaseKey(rawPhaseName);
       let targetPhase = phases.find((ph) => {
@@ -535,11 +599,38 @@ export async function parseGerepExcelArrayBuffer(
         if (!targetPhase.penaltyCapExceeded) targetPhase.penaltyCapExceeded = capLabel;
         if (!targetPhase.penaltyAmount && penAmt > 0) targetPhase.penaltyAmount = penAmt;
         if (!targetPhase.contractAmountHt && phaseAmt > 0) targetPhase.contractAmountHt = phaseAmt;
+        if (!targetPhase.deliverable && rowDeliverable) targetPhase.deliverable = rowDeliverable;
+        if (!targetPhase.contractualDeliveryDate && rowContractualDeliveryDate) {
+          targetPhase.contractualDeliveryDate = rowContractualDeliveryDate;
+        }
+        if (!targetPhase.deliveryDate && rowDeliveryDate) {
+          targetPhase.deliveryDate = rowDeliveryDate;
+        }
+        if (!targetPhase.deliveryStatus && rowDeliveryStatus) {
+          targetPhase.deliveryStatus = rowDeliveryStatus;
+        }
+        if (
+          /attente/i.test(rowDeliveryStatus) &&
+          !targetPhase.startDate &&
+          !targetPhase.serviceOrderDate
+        ) {
+          targetPhase.status = "En attente d'OS";
+        }
+      }
+      if (!lastDeliveryDate && rowDeliveryDate) {
+        lastDeliveryDate = rowDeliveryDate;
       }
     }
 
     if (penaltyAmount === 0 && sheetPenaltySum > 0) {
       penaltyAmount = Math.round(sheetPenaltySum * 100) / 100;
+    }
+  }
+
+  if (!lastDeliveryDate) {
+    const deliveredDates = phases.map((ph) => ph.deliveryDate || '').filter(Boolean).sort();
+    if (deliveredDates.length > 0) {
+      lastDeliveryDate = deliveredDates[deliveredDates.length - 1];
     }
   }
 
@@ -558,18 +649,28 @@ export async function parseGerepExcelArrayBuffer(
       let tProg = Math.round(parsePctNumber(getField(r, ["Pourcentage d'avancement", 'Avancement', 'Avancement %', 'Progress']), 0));
       tProg = Math.min(100, Math.max(0, tProg));
       const resolvedCode = code || `T-${String(tasks.length + 1).padStart(2, '0')}`;
+      const taskStart = parseDateValue(getField(r, ['Date début', 'Date de début', 'Début', 'Debut']), '');
+      const taskEnd = parseDateValue(getField(r, ['Date fin', 'Date de fin', 'Fin']), '');
+      const trackingRule = String(
+        getField(r, ['Règle de suivi', 'Regle de suivi', 'Règle', 'Condition', 'Suivi']) ?? ''
+      ).trim();
+      const rawTaskStatus = normalizeTaskStatus(getField(r, ['Statut', 'Status']));
+      const isConditionalRule = /conditionn|d[ée]pend|en\s*attente|recevabilit|notification/i.test(trackingRule);
+      const taskStatus: TaskStatus =
+        isConditionalRule && rawTaskStatus === 'En retard' ? 'Non démarré' : rawTaskStatus;
       tasks.push({
         phaseCode: resolveRowPhaseCode(getField(r, PHASE_FIELD_ALIASES), resolvedCode, phases),
         code: resolvedCode,
         description: desc || code,
         activityType: normalizeActivityType(getField(r, ['Type', 'Filtre type', 'Catégorie'])),
         owner: String(getField(r, ['Responsable', 'Pilote', 'Owner', 'Expert']) ?? projectManager).trim(),
-        startDate: parseDateValue(getField(r, ['Date début', 'Date de début', 'Début', 'Debut']), startDate),
-        endDate: parseDateValue(getField(r, ['Date fin', 'Date de fin', 'Fin']), endDate),
-        durationDays: Math.round(parseNumber(getField(r, ['Durée', 'Duree', 'Durée (j)']), 15)),
+        startDate: isConditionalRule && taskStatus !== 'Terminé' && !taskStart ? '' : taskStart,
+        endDate: isConditionalRule && taskStatus !== 'Terminé' && !taskEnd ? '' : taskEnd,
+        durationDays: Math.round(parseNumber(getField(r, ['Durée', 'Duree', 'Durée (j)']), taskStart && taskEnd ? 1 : 0)),
         dependencies: String(getField(r, ['Dépendances', 'Dependances', 'Dépendance', 'Dependance', 'Prédécesseurs']) ?? '').trim(),
         deliverables: String(getField(r, ['Livrables', 'Livrable', 'Sorties']) ?? '').trim(),
-        status: normalizeTaskStatus(getField(r, ['Statut', 'Status'])),
+        ...(trackingRule ? { trackingRule } : {}),
+        status: taskStatus,
         progress: tProg,
       });
     }
@@ -630,35 +731,129 @@ export async function parseGerepExcelArrayBuffer(
   const hrSheet = findWorksheet(workbook, ['RH', 'Ressources Humaines', 'Budget RH']);
   const hrEntries: HrEntry[] = [];
   if (hrSheet) {
+    const rawHrMeta: Array<{ entry: HrEntry; hasExplicitBudget: boolean }> = [];
     for (const r of worksheetToObjects(hrSheet)) {
       const expertName = String(getField(r, ["Nom de l'expert", 'Expert', 'Nom']) ?? '').trim();
       if (!expertName) continue;
-      const expertMonths = parseNumber(getField(r, ['Mois-expert', 'Mois-expert total', 'Mois']), 0);
-      const monthlyRate = parseNumber(getField(r, ['Taux (TND/mois)', 'Taux (TND / mois)', 'Taux moyen', 'Taux mensuel', 'Taux']), 17550);
-      const remunerationHt = parseNumber(
-        getField(r, ['Rémunération HT (TND)', 'Remuneration HT (TND)', 'Rémunération totale HT', 'Rémunération HT', 'Rémunération', 'Coût', 'Montant']),
-        expertMonths * monthlyRate
+      const rawDays = getField(r, [
+        'Jours-expert',
+        'Jour-expert',
+        'Jours expert',
+        'Jour expert',
+        'Jours-expert total',
+        'Jours expert total',
+        'Jours-homme',
+        'Jours homme',
+        'Homme-jours',
+        'Homme-jour',
+        'J/H',
+        'H/J',
+        'Jours',
+      ]);
+      const rawMonths = getField(r, ['Mois-expert', 'Mois-expert total', 'Mois expert', 'Mois']);
+      const rawDailyRate = getField(r, [
+        'Taux (TND/jour)',
+        'Taux (TND / jour)',
+        'Taux (TND/Jour)',
+        'Taux (MAD/jour)',
+        'Taux (EUR/jour)',
+        'Taux (USD/jour)',
+        'Taux journalier',
+        'Taux/jour',
+        'Taux jour',
+        'TJM',
+      ]);
+      const rawMonthlyRate = getField(r, [
+        'Taux (TND/mois)',
+        'Taux (TND / mois)',
+        'Taux (MAD/mois)',
+        'Taux (EUR/mois)',
+        'Taux (USD/mois)',
+        'Taux mensuel',
+        'Taux/mois',
+        'Taux mois',
+      ]);
+      const rawGenericRate = getField(r, ['Taux moyen', 'Taux']);
+      const hasMonths =
+        (rawMonths !== undefined && String(rawMonths).trim() !== '') ||
+        (rawMonthlyRate !== undefined && String(rawMonthlyRate).trim() !== '');
+      const hasDays =
+        (rawDays !== undefined && String(rawDays).trim() !== '') ||
+        (rawDailyRate !== undefined && String(rawDailyRate).trim() !== '');
+      // Prefer Mois-expert / Taux (TND/mois) when both monthly and daily columns are present
+      const isDaily = hasDays && !hasMonths;
+
+      let unitQty = isDaily ? parseNumber(rawDays, 0) : parseNumber(rawMonths, 0);
+      let unitRate = isDaily
+        ? parseNumber(rawDailyRate ?? rawGenericRate, 0)
+        : parseNumber(rawMonthlyRate ?? rawGenericRate, 0);
+
+      const rawRem = getField(r, [
+        'Rémunération HT (TND)',
+        'Remuneration HT (TND)',
+        'Rémunération totale HT',
+        'Rémunération HT',
+        'Remuneration HT',
+        'Rémunération',
+        'Coût',
+        'Montant',
+      ]);
+      const hasRawRem = rawRem !== undefined && String(rawRem).trim() !== '';
+      const remunerationHt = hasRawRem ? parseNumber(rawRem, 0) : unitQty * unitRate;
+
+      if (unitRate === 0 && unitQty > 0 && remunerationHt > 0) {
+        unitRate = Math.round((remunerationHt / unitQty) * 100) / 100;
+      } else if (unitQty === 0 && unitRate > 0 && remunerationHt > 0) {
+        unitQty = Math.round((remunerationHt / unitRate) * 100) / 100;
+      } else if (unitRate === 0) {
+        unitRate = isDaily ? 1300 : 17550;
+      }
+
+      const rawBudget = getField(r, ['Budget HT par tâche', 'Budget HT', 'Budget']);
+      const hasExplicitBudget = rawBudget !== undefined && String(rawBudget).trim() !== '';
+      const budgetHt = hasExplicitBudget ? parseNumber(rawBudget, 0) : remunerationHt;
+      const plannedHours = parseNumber(
+        getField(r, ['Heures prévues', 'Charge prévue', 'Prévu (h)']),
+        isDaily ? unitQty * 8 : unitQty * 160
       );
-      const budgetHt = parseNumber(
-        getField(r, ['Budget HT par tâche', 'Budget HT', 'Budget']),
-        Math.round(remunerationHt * 1.25)
-      );
-      const plannedHours = parseNumber(getField(r, ['Heures prévues', 'Charge prévue', 'Prévu (h)']), expertMonths * 160);
       const actualHours = parseNumber(getField(r, ['Heures réalisées', 'Heures réelles', 'Réalisé (h)']), 0);
-      hrEntries.push({
-        expertName,
-        role: String(getField(r, ['Fonction', 'Rôle', 'Poste']) ?? 'Expert').trim(),
-        month: String(getField(r, ['Mois', 'Période', 'Date']) ?? `${year}-01`).trim(),
-        taskCode: String(getField(r, ['Code tâche', 'Code tache', 'Code']) ?? 'T1').trim(),
-        taskTitle: String(getField(r, ['Tâche', 'Intitulé tâche', 'Libellé tâche']) ?? 'Tâche 1').trim(),
-        expertMonths,
-        monthlyRate,
-        remunerationHt,
-        budgetHt,
-        plannedHours,
-        actualHours,
-        cost: remunerationHt,
+      rawHrMeta.push({
+        hasExplicitBudget,
+        entry: {
+          expertName,
+          role: String(getField(r, ['Fonction', 'Rôle', 'Poste']) ?? 'Expert').trim(),
+          month: String(getField(r, ['Mois', 'Période', 'Date']) ?? `${year}-01`).trim(),
+          taskCode: String(getField(r, ['Code tâche', 'Code tache', 'Code']) ?? 'T1').trim(),
+          taskTitle: String(getField(r, ['Tâche', 'Intitulé tâche', 'Libellé tâche']) ?? 'Tâche 1').trim(),
+          expertMonths: unitQty,
+          monthlyRate: unitRate,
+          rateUnit: isDaily ? 'day' : 'month',
+          remunerationHt,
+          budgetHt,
+          plannedHours,
+          actualHours,
+          cost: remunerationHt,
+        },
       });
+    }
+
+    const anyExplicitBudget = rawHrMeta.some((m) => m.hasExplicitBudget);
+    const totalHrRem = rawHrMeta.reduce((s, m) => s + m.entry.remunerationHt, 0);
+    if (!anyExplicitBudget && contractAmount > 0 && totalHrRem > 0) {
+      let runningSum = 0;
+      rawHrMeta.forEach((m, idx) => {
+        if (idx === rawHrMeta.length - 1) {
+          m.entry.budgetHt = Math.max(0, Math.round(contractAmount - runningSum));
+        } else {
+          const share = Math.round((m.entry.remunerationHt / totalHrRem) * contractAmount);
+          m.entry.budgetHt = share;
+          runningSum += share;
+        }
+      });
+    }
+
+    for (const m of rawHrMeta) {
+      hrEntries.push(m.entry);
     }
   }
 
@@ -810,6 +1005,8 @@ export async function parseGerepExcelArrayBuffer(
         currency,
         currentPhaseNumber,
         currentPhaseStatus,
+        ...(phaseProgressText ? { phaseProgressText } : {}),
+        ...(lastDeliveryDate ? { lastDeliveryDate } : {}),
         penaltyAmount,
         sourceType: 'excel',
       },
@@ -863,6 +1060,7 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
       'Statut',
       'Phase en cours',
       'Statut phase courante',
+      'Avancement de la phase',
       'Pénalité (TND HT)',
       'Secteur',
       'Devise',
@@ -885,6 +1083,7 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
         p?.status ?? 'Non démarré',
         p?.currentPhaseNumber ?? 0,
         p?.currentPhaseStatus ?? 'Non démarré',
+        p?.phaseProgressText ?? '',
         p?.penaltyAmount ?? 0,
         p?.sector ?? 'Sauvegarde Environnementale et Sociale',
         p?.currency ?? 'TND',
@@ -892,7 +1091,7 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
     ]
   );
 
-  const phasesData = bundle?.phases.length
+  const phasesData: Phase[] = bundle?.phases.length
     ? bundle.phases
     : [
         {
@@ -907,6 +1106,12 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
           penaltyCapExceeded: 'Non dépassée',
           penaltyAmount: 0,
           contractAmountHt: p?.contractAmount ?? 657300,
+          deliverable: 'Livrable 1 – Rapport minute, rapport provisoire et rapport définitif',
+          serviceOrderDate: '2026-12-30',
+          deliveryDate: '',
+          contractualDeliveryDate: '2027-02-02',
+          phaseProgressText: '',
+          deliveryStatus: '',
           status: 'Non démarré',
         },
       ];
@@ -916,11 +1121,14 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
     'Pénalités',
     [
       'Phase',
+      'Livrable',
       'Montant de la phase (TND HT)',
       'Date contractuelle de remise',
+      'Date de remise',
       'Retard (jours)',
       'Pénalité brute (%)',
       'Pénalité brute (TND HT)',
+      'Statut de la remise',
       'Dépassement plafond pénalité (5 % par phase)',
       'Pénalité plafonnée (%)',
     ],
@@ -935,11 +1143,14 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
       const phaseTitle = ph.title || ph.code;
       return [
         phaseTitle,
+        ph.deliverable ?? '',
         ph.contractAmountHt ?? 0,
-        ph.endDate,
+        ph.contractualDeliveryDate ?? ph.endDate,
+        ph.deliveryDate ?? '',
         ph.delayDays,
         grossPct,
         ph.penaltyAmount ?? 0,
+        ph.deliveryStatus ?? '',
         capLabel,
         Math.min(grossPct, 5),
       ];
@@ -951,10 +1162,14 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
     [
       'Code de la phase',
       'Intitulé de la phase',
+      'Livrable',
+      'Date OS',
       'Date début',
       'Date fin',
+      'Date de remise',
       'Durée',
       'Avancement',
+      'Avancement de la phase',
       'Retard phase (j)',
       'Dépassement plafond pénalité (5 % par phase)',
       'Pénalité brute (%)',
@@ -971,10 +1186,14 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
       return [
         ph.code,
         ph.title,
+        ph.deliverable ?? '',
+        ph.serviceOrderDate ?? '',
         ph.startDate,
         ph.endDate,
+        ph.deliveryDate ?? '',
         ph.durationDays,
         ph.progress,
+        ph.phaseProgressText ?? '',
         ph.delayDays,
         capLabel,
         grossPct,
@@ -983,7 +1202,7 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
     })
   );
 
-  const tasksData = bundle?.tasks.length
+  const tasksData: Task[] = bundle?.tasks.length
     ? bundle.tasks
     : [
         {
@@ -997,6 +1216,7 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
           durationDays: 16,
           dependencies: '-',
           deliverables: 'Note de cadrage',
+          trackingRule: '',
           status: 'Non démarré',
           progress: 0,
         },
@@ -1017,6 +1237,7 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
       'Livrables',
       'Statut',
       "Pourcentage d'avancement",
+      'Règle de suivi',
     ],
     tasksData.map((t) => [
       t.code,
@@ -1031,6 +1252,7 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
       t.deliverables,
       t.status,
       t.progress,
+      t.trackingRule ?? '',
     ])
   );
 
@@ -1133,6 +1355,7 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
           cost: 35100,
         },
       ];
+  const isDailyHrExport = hrData.some((h) => h.rateUnit === 'day');
   addSheetWithRows(
     wb,
     'RH',
@@ -1142,8 +1365,8 @@ export async function buildGerepWorkbookArrayBuffer(bundle?: ProjectBundle): Pro
       'Mois',
       'Code tâche',
       'Tâche',
-      'Mois-expert',
-      'Taux (TND/mois)',
+      isDailyHrExport ? 'Jours-expert' : 'Mois-expert',
+      isDailyHrExport ? 'Taux (TND/jour)' : 'Taux (TND/mois)',
       'Rémunération totale HT',
       'Budget HT par tâche',
       'Heures prévues',
